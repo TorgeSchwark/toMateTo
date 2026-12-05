@@ -69,6 +69,7 @@
 #include <stdexcept>
 #include <string>
 #include <thread>
+#include <unordered_map>
 #include <vector>
 
 #include "uci_engine.hpp"
@@ -135,6 +136,32 @@ struct Args {
     // whatever real difference exists between the nets); default raised to
     // 1000, still overridable for a quicker/rougher check.
     int validation_positions = 1000;
+    // gen_data only: continue an interrupted generation - keep <NAME>.dataset,
+    // re-derive per-bucket counts from it, and generate only the remainder up
+    // to --samples.
+    bool resume = false;
+    // only_train: this many positions are split off (after shuffling) and never
+    // trained on; their loss is reported every quarter epoch and written to
+    // <NAME>_holdout.csv. Train loss alone can't tell "learning" from
+    // "memorizing the dataset" - a held-out set can.
+    long holdout = 100000;
+    // only_train fine-tune: start from an existing exported .nnue instead of
+    // fresh weights (--init-from), optionally with exact dense Adam on the
+    // feature transformer (--dense-updates). The result is saved under
+    // --name as a NEW net; the source net is never touched.
+    std::string init_from;
+    bool dense_updates = false;
+    // only_train: factorized features (see TrainNetwork::set_factorized()).
+    bool factorize = false;
+    // gen_data/full: where positions come from + label filters (see
+    // GenConfig in the position-source section).
+    bool gen_games = true;
+    float game_fraction = 0.85f;
+    float random_move_prob = 0.08f;
+    float late_random_move_prob = 0.02f;
+    int max_abs_cp = 9000;
+    bool quiet_filter = true;
+    bool no_capture_positions = false;
 };
 
 void print_usage(const char* prog) {
@@ -170,6 +197,51 @@ void print_usage(const char* prog) {
         "                 the final val_loss/correlation numbers (full, only_train); default 1000.\n"
         "                 Larger = more trustworthy comparison across runs, but each position is\n"
         "                 one more real Stockfish call at --depth, so also slower\n"
+        "  --factorize    only_train: factorized features - every HalfKP feature (king square,\n"
+        "                 piece, square) additionally shares a small weight vector per (piece,\n"
+        "                 square) with all other king squares, learned jointly and summed into\n"
+        "                 the normal weights at export (inference/net format unchanged). Rare\n"
+        "                 features then learn from every position that has the same piece on the\n"
+        "                 same square, whatever the king square\n"
+        "  --gen-source   gen_data/full: 'games' (default): positions from Stockfish-played games\n"
+        "                 (best moves, random opening plies, small random-move chance) - what the\n"
+        "                 engine actually sees in search; 'random': the old aimed random walks\n"
+        "  --game-fraction  share of generation iterations that play a game (default 0.85); the\n"
+        "                 rest, and all buckets below 8 pieces, still use aimed walks so every\n"
+        "                 piece-count bucket keeps filling\n"
+        "  --random-move-prob  per-ply chance of a random legal move in game mode (default 0.08),\n"
+        "                 used for the first 20 plies after the random opening\n"
+        "  --late-random-move-prob  the same chance after those plies (default 0.02). Game\n"
+        "                 positions carry the result as a 4th field: 1 won, 0 draw, -1 lost\n"
+        "                 (side to move); walk positions and cut-off games have none\n"
+        "  --max-abs-cp   drop positions whose label is at least this decisive (default 9000 =\n"
+        "                 mate scores)\n"
+        "  --no-quiet-filter  keep positions where Stockfish's best move is a capture/promotion\n"
+        "                 (dropped by default: their static evaluation is noisy)\n"
+        "  --no-capture-positions  gen_data/full: keep ONLY positions where the side to move has\n"
+        "                 no legal capture at all (what a search's quiescence stage calls quiet -\n"
+        "                 the only positions the engine's static evaluation is really trusted on).\n"
+        "                 Stricter than the default quiet filter; slower generation, since many\n"
+        "                 positions are skipped\n"
+        "  --init-from    only_train: fine-tune - start from this exported .nnue instead of fresh\n"
+        "                 weights. The result is written to <NAME>.nnue as a NEW net (refuses if\n"
+        "                 that file already exists); the source net is never modified. Use a\n"
+        "                 small --lr (e.g. 1e-5 .. 2e-5)\n"
+        "  --dense-updates  only_train: exact dense Adam for the feature transformer (every\n"
+        "                 previously-seen row keeps moving with its momentum each step) instead of\n"
+        "                 the lazy sparse shortcut. Slower per step; intended for the fine-tune\n"
+        "                 phase with a small --lr\n"
+        "  --holdout      only_train: positions (default 100000, 0 = off) split off and never\n"
+        "                 trained on; their loss is printed every quarter epoch and written to\n"
+        "                 <NAME>_holdout.csv - the way to tell learning from memorizing. Whenever\n"
+        "                 it is a new best, the network is saved to <NAME>.nnue right away, so the\n"
+        "                 result is the BEST net (not the last) and survives an interrupted run.\n"
+        "                 With 0 only the final net is saved, at the end. only_train refuses to\n"
+        "                 start if <NAME>.nnue already exists\n"
+        "  --resume       gen_data: continue an interrupted run of the same --name. Keeps the\n"
+        "                 existing <NAME>.dataset (drops a trailing half-written line), rebuilds\n"
+        "                 the per-piece-count quotas from it, and generates only what's still\n"
+        "                 missing up to --samples (the TOTAL, not the remainder)\n"
         "  --lr           base learning rate; default 1e-4\n"
         "  --lr-half-life steps until the learning rate has halved (lr/(1+step/half_life),\n"
         "                 never reaches 0 - see sparse_optimizer.hpp's lr_schedule());\n"
@@ -223,6 +295,36 @@ Args parse_args(int argc, char** argv) {
             a.piece_min = std::stoi(next());
         } else if (arg == "--piece-max") {
             a.piece_max = std::stoi(next());
+        } else if (arg == "--factorize") {
+            a.factorize = true;
+        } else if (arg == "--gen-source") {
+            const std::string src = next();
+            if (src == "games") a.gen_games = true;
+            else if (src == "random") a.gen_games = false;
+            else {
+                std::fprintf(stderr, "Unknown --gen-source: %s (expected 'games' or 'random')\n", src.c_str());
+                std::exit(1);
+            }
+        } else if (arg == "--game-fraction") {
+            a.game_fraction = std::stof(next());
+        } else if (arg == "--random-move-prob") {
+            a.random_move_prob = std::stof(next());
+        } else if (arg == "--late-random-move-prob") {
+            a.late_random_move_prob = std::stof(next());
+        } else if (arg == "--max-abs-cp") {
+            a.max_abs_cp = std::stoi(next());
+        } else if (arg == "--no-quiet-filter") {
+            a.quiet_filter = false;
+        } else if (arg == "--no-capture-positions") {
+            a.no_capture_positions = true;
+        } else if (arg == "--init-from") {
+            a.init_from = next();
+        } else if (arg == "--dense-updates") {
+            a.dense_updates = true;
+        } else if (arg == "--holdout") {
+            a.holdout = std::stol(next());
+        } else if (arg == "--resume") {
+            a.resume = true;
         } else if (arg == "--validation-positions") {
             a.validation_positions = std::stoi(next());
         } else if (arg == "--lr") {
@@ -417,11 +519,17 @@ chess_board random_position(std::mt19937& rng) {
 // One item = one Stockfish-evaluated position, fully formed (both the
 // TrainingSample for training and the fen/cp/stm for the dataset file) so
 // the consumer (main thread) never has to touch the board/engine again.
+// How a game position's game ended, from its side to move: 1 won, 0 drawn,
+// -1 lost. Unknown for aimed walks and for games that were cut off.
+constexpr int kResultUnknown = 2;
+
 struct GeneratedItem {
     nnue::train::TrainingSample sample;
     std::string fen;
     int cp = 0;
     char stm = 'w';
+    int result = kResultUnknown; // written as an optional 4th dataset field
+    bool had_captures = false; // the side to move had at least one legal capture (statistics only)
 };
 
 // Simple bounded mutex+condvar queue. Bounded (not unbounded) so a slow
@@ -526,20 +634,236 @@ int ply_jitter_for(int base_plies) { return std::max(2, base_plies / 3); }
 // this early), while giving genuine move-order variety instead of none.
 constexpr int kMinWalkPlies = 6;
 
+// Each piece count's share of the dataset, relative to a normal one. The very
+// sparse endings have few distinct positions (and the engine can use
+// tablebases there), so an equal share would mostly repeat them.
+double piece_count_weight(int pieces) {
+    switch (pieces) {
+        case 2: return 0.02;
+        case 3: return 0.15;
+        case 4: return 0.35;
+        case 5: return 0.55;
+        case 6: return 0.75;
+        case 7: return 0.90;
+        default: return 1.0;
+    }
+}
+
+// Per-bucket quotas adding up to at least `samples` (each rounded up, so the
+// quotas alone can always reach --samples).
+std::vector<long> bucket_targets(long samples) {
+    double total = 0.0;
+    for (int b = 0; b < kNumPieceBuckets; ++b) total += piece_count_weight(b + kMinPieces);
+    std::vector<long> targets(kNumPieceBuckets);
+    for (int b = 0; b < kNumPieceBuckets; ++b)
+        targets[std::size_t(b)] =
+            std::max<long>(1, long(std::ceil(double(samples) * piece_count_weight(b + kMinPieces) / total)));
+    return targets;
+}
+
 // Picks a random still-under-quota bucket (uniform among all of them, not
 // weighted - every worker thread calls this independently and they should
 // spread across whatever's needed, not all pile onto the single neediest
 // one). Returns -1 if every bucket is already at quota (shouldn't normally
-// happen - target_per_bucket is rounded up to give every bucket enough
-// headroom to reach --samples - but kept as a defined fallback).
-int pick_needy_bucket(std::vector<std::atomic<long>>& bucket_counts, long target_per_bucket, std::mt19937& rng) {
+// happen - the quotas are rounded up to give every bucket enough headroom to
+// reach --samples - but kept as a defined fallback).
+int pick_needy_bucket(std::vector<std::atomic<long>>& bucket_counts, const std::vector<long>& targets, std::mt19937& rng) {
     thread_local std::vector<int> needy;
     needy.clear();
     for (int b = 0; b < kNumPieceBuckets; ++b)
-        if (bucket_counts[std::size_t(b)].load(std::memory_order_relaxed) < target_per_bucket) needy.push_back(b);
+        if (bucket_counts[std::size_t(b)].load(std::memory_order_relaxed) < targets[std::size_t(b)]) needy.push_back(b);
     if (needy.empty()) return -1;
     std::uniform_int_distribution<std::size_t> pick(0, needy.size() - 1);
     return needy[pick(rng)];
+}
+
+// ---- position source: played games + label filters ------------------------
+// The aimed random walks below produce positions no real game reaches (random
+// legal moves blunder constantly: median |eval| in the OPENING is ~350cp), so
+// a net trained only on them is tuned to a distribution the engine never sees
+// while searching. Game mode instead plays Stockfish's own best moves (a few
+// random opening plies for variety, a small chance of a random move per ply so
+// unbalanced-but-plausible positions still occur, like against a weaker
+// opponent) and records the positions along the way. One search per ply
+// serves as the training label AND picks the next move, so it costs no more
+// than the walks did.
+struct GenConfig {
+    bool games = true;             // --gen-source games (default) | random
+    float game_fraction = 0.85f;   // share of iterations that play a game while game-friendly buckets still need samples
+    float random_move_prob = 0.08f; // per ply: play a random legal move instead of Stockfish's
+    // The same chance after the first kEarlyPlies plies. Lower, because a
+    // random move late in a game makes its result say little about the
+    // positions before it.
+    float late_random_move_prob = 0.02f;
+    int max_abs_cp = 9000;         // drop labels this decisive (mate scores are folded to +-(10000-n))
+    bool quiet_only = true;        // drop positions where Stockfish's best move is a capture/promotion (noisy static eval)
+    // Stricter: drop every position where the side to move has ANY legal
+    // capture. What a search's quiescence stage would call "quiet" - the
+    // engine only trusts its static evaluation in positions like these, so
+    // training on nothing else matches what it is actually asked to score.
+    bool no_capture_positions = false;
+};
+constexpr int kGameMinPieces = 8;
+constexpr int kOpeningRandomPliesMin = 4;
+constexpr int kOpeningRandomPliesMax = 10;
+constexpr int kOpeningMaxAbsCp = 400;  // a game whose random opening is already lopsided is abandoned
+constexpr int kGameMaxPlies = 300;
+constexpr int kFastMoveDepth = 2;      // search depth for plies whose bucket is already full (only the move is needed)
+constexpr int kDecidedCp = 1500;       // game adjudicated after kDecidedPlies plies in a row at |eval| >= kDecidedCp
+constexpr int kDecidedPlies = 10;
+constexpr int kEarlyPlies = 20;        // plies after the opening that use the higher random-move chance
+
+bool try_reserve(int bucket, std::vector<std::atomic<long>>& bucket_counts, const std::vector<long>& targets) {
+    if (bucket < 0 || bucket >= kNumPieceBuckets) return true;
+    const long before = bucket_counts[std::size_t(bucket)].fetch_add(1, std::memory_order_relaxed);
+    if (before < targets[std::size_t(bucket)]) return true;
+    bucket_counts[std::size_t(bucket)].fetch_sub(1, std::memory_order_relaxed); // full - give the slot back
+    return false;
+}
+
+void release_slot(int bucket, std::vector<std::atomic<long>>& bucket_counts) {
+    if (bucket >= 0 && bucket < kNumPieceBuckets) bucket_counts[std::size_t(bucket)].fetch_sub(1, std::memory_order_relaxed);
+}
+
+// Finds the legal move whose UCI text is `uci`; `noisy` = it is a capture or a
+// promotion.
+bool find_uci_move(const MoveStacks& ms, const std::string& uci, bool white, Move& out, bool& noisy) {
+    for (int i = 0; i < ms.normal_size(); ++i) {
+        if (ms.normal_moves[i].move_to_string(white) == uci) {
+            out = ms.normal_moves[i];
+            noisy = ms.normal_moves[i].move_flag() == 1; // promotion
+            return true;
+        }
+    }
+    for (int i = 0; i < ms.capture_size(); ++i) {
+        if (ms.capture_moves[i].move_to_string(white) == uci) {
+            out = ms.capture_moves[i];
+            noisy = true;
+            return true;
+        }
+    }
+    return false;
+}
+
+// Cheap pre-check, evaluated BEFORE spending a Stockfish search on the position.
+bool position_eligible(const MoveStacks& ms, const GenConfig& cfg) {
+    return !(cfg.no_capture_positions && ms.capture_size() > 0);
+}
+
+bool label_ok(int cp, const MoveStacks& ms, const std::string& best, bool white, const GenConfig& cfg) {
+    if (!position_eligible(ms, cfg)) return false;
+    if (std::abs(cp) >= cfg.max_abs_cp) return false;
+    if (cfg.quiet_only) {
+        Move m;
+        bool noisy = false;
+        if (find_uci_move(ms, best, white, m, noisy) && noisy) return false;
+    }
+    return true;
+}
+
+GeneratedItem make_item(chess_board& board, std::string fen, int cp, bool had_captures) {
+    GeneratedItem item;
+    item.had_captures = had_captures;
+    item.sample = sample_from_board(board, cp);
+    item.fen = std::move(fen);
+    item.cp = cp;
+    item.stm = board.whites_turn ? 'w' : 'b';
+    return item;
+}
+
+void push_item(GeneratedItem item, WorkQueue& queue, std::atomic<long>& emitted) {
+    queue.push(std::move(item));
+    emitted.fetch_add(1, std::memory_order_relaxed);
+}
+
+// Draws that Stockfish cannot see on its own here, because it gets each
+// position without the game's history. Without them, drawn endgames are
+// shuffled until kGameMaxPlies and fill the dataset with near-copies.
+bool insufficient_material(const chess_board& b) {
+    if (b.white.pawns | b.black.pawns | b.white.rooks | b.black.rooks | b.white.queen | b.black.queen) return false;
+    return __builtin_popcountll(b.white.knights | b.white.bishop | b.black.knights | b.black.bishop) <= 1;
+}
+
+// A FEN without its two move counters: what has to match for a repetition.
+std::string repetition_key(const std::string& fen) {
+    std::size_t end = 0;
+    for (int field = 0; field < 4 && end != std::string::npos; ++field) end = fen.find(' ', end + 1);
+    return fen.substr(0, end);
+}
+
+Move random_legal_move(const MoveStacks& ms, std::mt19937& rng) {
+    const int total = ms.normal_size() + ms.capture_size();
+    const int idx = std::uniform_int_distribution<int>(0, total - 1)(rng);
+    return idx < ms.normal_size() ? ms.normal_moves[idx] : ms.capture_moves[idx - ms.normal_size()];
+}
+
+// The positions of a game are held back until it ends, so each can be written
+// with the result.
+void play_game(std::mt19937& rng, UciEngine& engine, std::atomic<long>& emitted, long total_samples,
+                const std::vector<long>& targets, int depth, WorkQueue& queue,
+                std::vector<std::atomic<long>>& bucket_counts, const GenConfig& cfg) {
+    std::uniform_real_distribution<float> roll(0.0f, 1.0f);
+    chess_board board;
+    reset_to_start_position(board);
+
+    const int opening = std::uniform_int_distribution<int>(kOpeningRandomPliesMin, kOpeningRandomPliesMax)(rng);
+    for (int i = 0; i < opening; ++i) {
+        MoveStacks ms;
+        find_all_moves(&ms, &board);
+        if (ms.normal_size() + ms.capture_size() == 0) return;
+        StateInfo st;
+        make_move(&board, random_legal_move(ms, rng), st);
+    }
+
+    std::vector<GeneratedItem> recorded;
+    std::unordered_map<std::string, int> seen; // repetition_key -> occurrences
+    int white_result = kResultUnknown;         // 1 White won, 0 draw, -1 Black won
+    int decided_run = 0, decided_side = 0;     // side: 1 White winning, -1 Black winning
+    for (int ply = 0; ply < kGameMaxPlies && emitted.load(std::memory_order_relaxed) < total_samples; ++ply) {
+        MoveStacks ms;
+        find_all_moves(&ms, &board);
+        if (ms.normal_size() + ms.capture_size() == 0) { // checkmate / stalemate
+            white_result = is_in_check(&board) ? (board.whites_turn ? -1 : 1) : 0;
+            break;
+        }
+        std::string fen = board_to_fen(board);
+        if (board.halve_move_counter >= 100 || insufficient_material(board) || ++seen[repetition_key(fen)] >= 3) {
+            white_result = 0;
+            break;
+        }
+
+        const int bucket = piece_count_of(board) - kMinPieces;
+        const bool needed = position_eligible(ms, cfg) && bucket >= 0 && bucket < kNumPieceBuckets &&
+                            bucket_counts[std::size_t(bucket)].load(std::memory_order_relaxed) <
+                                targets[std::size_t(bucket)];
+        std::string best;
+        const int cp = engine.evaluate_with_move(fen, needed ? depth : kFastMoveDepth, best);
+        if (ply == 0 && std::abs(cp) > kOpeningMaxAbsCp) return;
+
+        if (needed && label_ok(cp, ms, best, board.whites_turn, cfg) && try_reserve(bucket, bucket_counts, targets))
+            recorded.push_back(make_item(board, std::move(fen), cp, ms.capture_size() > 0));
+
+        const int side = std::abs(cp) < kDecidedCp ? 0 : ((cp > 0) == bool(board.whites_turn) ? 1 : -1);
+        decided_run = side == 0 ? 0 : (side == decided_side ? decided_run + 1 : 1);
+        decided_side = side;
+        if (decided_run >= kDecidedPlies) {
+            white_result = side;
+            break;
+        }
+
+        Move mv;
+        bool noisy = false;
+        const float random_prob = ply < kEarlyPlies ? cfg.random_move_prob : cfg.late_random_move_prob;
+        const bool have = roll(rng) >= random_prob && find_uci_move(ms, best, board.whites_turn, mv, noisy);
+        if (!have) mv = random_legal_move(ms, rng);
+        StateInfo st;
+        make_move(&board, mv, st);
+    }
+
+    for (GeneratedItem& item : recorded) {
+        if (white_result != kResultUnknown) item.result = item.stm == 'w' ? white_result : -white_result;
+        push_item(std::move(item), queue, emitted);
+    }
 }
 
 // One worker thread's whole job: repeatedly (1) pick a piece-count bucket
@@ -567,15 +891,28 @@ int pick_needy_bucket(std::vector<std::atomic<long>>& bucket_counts, long target
 // positions above 28 pieces. Aiming each walk explicitly at whatever's
 // currently short doesn't have that failure mode - every bucket gets
 // actively sought out, not just passively hoped for.
-void producer_worker(int thread_id, std::atomic<long>& emitted, long total_samples, long target_per_bucket, int depth,
-                      const std::string& stockfish_path, WorkQueue& queue,
-                      std::vector<std::atomic<long>>& bucket_counts) {
+void producer_worker(int thread_id, std::atomic<long>& emitted, long total_samples, const std::vector<long>& targets,
+                      int depth, const std::string& stockfish_path, WorkQueue& queue,
+                      std::vector<std::atomic<long>>& bucket_counts, const GenConfig& cfg) {
     std::mt19937 rng(std::random_device{}() ^ (0x9e3779b9u * std::uint32_t(thread_id + 1)));
     std::uniform_real_distribution<float> bias_roll(0.0f, 1.0f);
     UciEngine engine(stockfish_path);
 
     while (emitted.load(std::memory_order_relaxed) < total_samples) {
-        const int target_bucket = pick_needy_bucket(bucket_counts, target_per_bucket, rng);
+        const int target_bucket = pick_needy_bucket(bucket_counts, targets, rng);
+
+        // Game mode: play a whole game and record its positions instead of one
+        // aimed random-walk sample. Only chosen while some bucket at or above
+        // kGameMinPieces still needs samples - games spend most of their
+        // plies in the middlegame and rarely reach the very sparse endings,
+        // so those buckets (and the fallback once everything else is full)
+        // keep using the aimed walks below.
+        if (cfg.games && target_bucket >= 0 && target_bucket + kMinPieces >= kGameMinPieces &&
+            bias_roll(rng) < cfg.game_fraction) {
+            play_game(rng, engine, emitted, total_samples, targets, depth, queue, bucket_counts, cfg);
+            continue;
+        }
+
         int target_plies;
         if (target_bucket < 0) {
             target_plies = std::uniform_int_distribution<int>(kMinWalkPlies, kWalkMaxPlies)(rng); // fallback - see pick_needy_bucket()
@@ -615,24 +952,19 @@ void producer_worker(int thread_id, std::atomic<long>& emitted, long total_sampl
         find_all_moves(&ms, &board);
         if (ms.empty()) continue; // landed on checkmate/stalemate - nothing to evaluate
 
+        if (!position_eligible(ms, cfg)) continue; // has captures and --no-capture-positions: no search wasted on it
+
         const int bucket = piece_count_of(board) - kMinPieces;
-        bool accept = true;
-        if (bucket >= 0 && bucket < kNumPieceBuckets) {
-            const long before = bucket_counts[std::size_t(bucket)].fetch_add(1, std::memory_order_relaxed);
-            accept = before < target_per_bucket;
-            if (!accept) bucket_counts[std::size_t(bucket)].fetch_sub(1, std::memory_order_relaxed); // full - give the slot back
-        }
-        if (!accept) continue;
+        if (!try_reserve(bucket, bucket_counts, targets)) continue;
 
         std::string fen = board_to_fen(board);
-        int cp = engine.evaluate(fen, depth);
-        GeneratedItem item;
-        item.sample = sample_from_board(board, cp);
-        item.fen = std::move(fen);
-        item.cp = cp;
-        item.stm = board.whites_turn ? 'w' : 'b';
-        queue.push(std::move(item));
-        emitted.fetch_add(1, std::memory_order_relaxed);
+        std::string best;
+        const int cp = engine.evaluate_with_move(fen, depth, best);
+        if (!label_ok(cp, ms, best, board.whites_turn, cfg)) {
+            release_slot(bucket, bucket_counts);
+            continue;
+        }
+        push_item(make_item(board, std::move(fen), cp, ms.capture_size() > 0), queue, emitted);
     }
 }
 
@@ -731,6 +1063,93 @@ bool parse_dataset_line(const std::string& line, std::string& fen, int& cp) {
 struct TrainStats {
     float best_loss = std::numeric_limits<float>::infinity();
     float final_loss = 0.0f;
+    // Best held-out result seen; best_holdout_epoch > 0 means <NAME>.nnue on
+    // disk holds exactly that network (see run_only_train()'s checkpoint).
+    double best_holdout = std::numeric_limits<double>::infinity();
+    double best_holdout_epoch = 0.0;
+};
+
+// Persistent worker pool for run_only_train()'s per-batch gradient
+// computation. The previous version spawned+joined num_threads std::thread
+// objects on EVERY batch - fine in isolation, but a real training run does
+// tens to hundreds of thousands of batches, and thread creation has real
+// per-call overhead (a syscall, a fresh stack, cold caches for that thread).
+// Paying that on every batch is exactly why CPU utilization stayed well
+// below --threads (observed ~45%) even though the parallel forward/backward
+// work itself was correctly split: most of each batch's wall-clock time was
+// threads being torn down and rebuilt, not computing. Workers here are
+// created ONCE and just sleep on a condition variable between batches -
+// waking a sleeping thread is orders of magnitude cheaper than creating one.
+class TrainThreadPool {
+public:
+    TrainThreadPool(int num_threads, Net& net, const std::vector<std::pair<std::string, int>>& positions,
+                     std::vector<Net::Gradients>& partials)
+        : positions_(positions), partials_(partials), lo_(std::size_t(num_threads)), hi_(std::size_t(num_threads)) {
+        workers_.reserve(std::size_t(num_threads));
+        for (int t = 0; t < num_threads; ++t) workers_.emplace_back([this, t, &net] { worker_loop(t, net); });
+    }
+
+    ~TrainThreadPool() {
+        {
+            std::lock_guard<std::mutex> lock(m_);
+            shutdown_ = true;
+        }
+        cv_start_.notify_all();
+        for (auto& th : workers_) th.join();
+    }
+
+    // Runs one batch: thread t processes positions[batch_start + lo[t] ..
+    // batch_start + hi[t]) into partials_[t]. Blocks until every worker is
+    // done, same as the join() the old per-batch thread pool did.
+    void run_batch(long batch_start, const std::vector<long>& lo, const std::vector<long>& hi) {
+        std::unique_lock<std::mutex> lock(m_);
+        lo_ = lo;
+        hi_ = hi;
+        batch_start_ = batch_start;
+        pending_ = int(lo.size());
+        ++generation_;
+        cv_start_.notify_all();
+        cv_done_.wait(lock, [this] { return pending_ == 0; });
+    }
+
+private:
+    void worker_loop(int t, Net& net) {
+        long last_seen = 0;
+        std::unique_lock<std::mutex> lock(m_);
+        while (true) {
+            cv_start_.wait(lock, [this, last_seen] { return generation_ != last_seen || shutdown_; });
+            if (shutdown_) return;
+            last_seen = generation_;
+            const long lo = lo_[std::size_t(t)];
+            const long hi = hi_[std::size_t(t)];
+            const long batch_start = batch_start_;
+            lock.unlock();
+
+            Net::Gradients local;
+            for (long i = lo; i < hi; ++i) {
+                const auto& [fen, cp] = positions_[std::size_t(batch_start + i)];
+                chess_board board{};
+                setup_fen_position(board, fen);
+                nnue::train::TrainingSample sample = sample_from_board(board, cp);
+                Net::add_gradients_into(local, net.compute_gradients(sample));
+            }
+
+            lock.lock();
+            partials_[std::size_t(t)] = std::move(local);
+            if (--pending_ == 0) cv_done_.notify_one();
+        }
+    }
+
+    const std::vector<std::pair<std::string, int>>& positions_;
+    std::vector<Net::Gradients>& partials_;
+    std::vector<std::thread> workers_;
+    std::mutex m_;
+    std::condition_variable cv_start_, cv_done_;
+    std::vector<long> lo_, hi_;
+    long batch_start_ = 0;
+    long generation_ = 0;
+    int pending_ = 0;
+    bool shutdown_ = false;
 };
 
 // Trains on an already-generated dataset file, no Stockfish involved at
@@ -788,6 +1207,13 @@ TrainStats run_only_train(const Args& args, Net& net) {
     std::mt19937 shuffle_rng(std::random_device{}());
     std::shuffle(positions.begin(), positions.end(), shuffle_rng);
 
+    std::vector<std::pair<std::string, int>> holdout;
+    if (args.holdout > 0 && long(positions.size()) > args.holdout * 10) {
+        holdout.assign(std::make_move_iterator(positions.end() - args.holdout), std::make_move_iterator(positions.end()));
+        positions.resize(positions.size() - std::size_t(args.holdout));
+        std::printf("held out %zu positions for validation (never trained on)\n", holdout.size());
+    }
+
     const int num_threads = args.threads > 0 ? args.threads : std::max(1u, std::thread::hardware_concurrency());
     const long batch_size = args.batch_size > 0 ? args.batch_size : long(num_threads) * 64;
     std::printf("== training: %d epoch(s) x %zu positions, batch size %ld across %d threads ==\n", args.epochs,
@@ -808,43 +1234,100 @@ TrainStats run_only_train(const Args& args, Net& net) {
     std::ofstream loss_csv(loss_csv_path);
     if (loss_csv) loss_csv << "step,loss\n";
 
+    // One Gradients PER THREAD (a running sum over that thread's whole
+    // chunk), not one per sample: apply_gradients()'s merge step is itself
+    // O(entries * network_size) and single-threaded, so merging batch_size
+    // (e.g. 1024) individual per-sample Gradients there - rather than
+    // num_threads (e.g. 16) pre-summed partials - made it, not the parallel
+    // forward/backward passes, the actual bottleneck. See train_network.hpp's
+    // compute_gradients_range(). partials/lo/hi live outside the batch loop
+    // and get overwritten each batch - see TrainThreadPool above for why the
+    // worker threads themselves are also created once, not per batch.
+    const std::size_t n_threads = std::size_t(num_threads); // named - avoids the "most vexing parse"
+    std::vector<Net::Gradients> partials(n_threads);
+    std::vector<long> lo(n_threads), hi(n_threads);
+    TrainThreadPool pool(num_threads, net, positions, partials);
+
+    const std::string holdout_csv_path = args.name + "_holdout.csv";
+    std::ofstream holdout_csv;
+    if (!holdout.empty()) {
+        holdout_csv.open(holdout_csv_path);
+        if (holdout_csv) holdout_csv << "step,loss\n";
+    }
+    auto eval_holdout = [&]() -> double {
+        std::vector<double> sums(n_threads, 0.0);
+        std::vector<std::thread> ts;
+        const std::size_t per = (holdout.size() + n_threads - 1) / n_threads;
+        for (std::size_t t = 0; t < n_threads; ++t) {
+            ts.emplace_back([&, t] {
+                const std::size_t lo = t * per, hi = std::min(holdout.size(), lo + per);
+                typename Net::Cache cache;
+                double s = 0.0;
+                for (std::size_t i = lo; i < hi; ++i) {
+                    chess_board board{};
+                    setup_fen_position(board, holdout[i].first);
+                    nnue::train::TrainingSample sample = sample_from_board(board, holdout[i].second);
+                    net.forward(sample, cache);
+                    const double d = double(cache.pred_wdl) - double(sample.target_wdl);
+                    s += d * d;
+                }
+                sums[t] = s;
+            });
+        }
+        for (auto& th : ts) th.join();
+        double total = 0.0;
+        for (double s : sums) total += s;
+        return total / double(holdout.size());
+    };
+    const long batches_per_epoch = (long(positions.size()) + batch_size - 1) / batch_size;
+    const long holdout_every = std::max<long>(1, batches_per_epoch / 4);
+    long batch_index = 0;
+
+    // Evaluates the held-out set and, whenever it's the best result so far,
+    // writes the network to <NAME>.nnue right away - the file always holds the
+    // best net (not the last one, which may already be overfitting), and it
+    // survives a crash or reboot mid-run. Written to a temp file and renamed,
+    // so an interrupted write can't leave a half-written net behind.
+    const std::string net_path = args.name + ".nnue";
+    auto check_holdout = [&]() {
+        const double hl = eval_holdout();
+        const double at_epoch = double(done) / double(positions.size());
+        if (holdout_csv) holdout_csv << done << ',' << hl << '\n' << std::flush;
+        std::printf("\n[held-out] epoch %.2f: loss=%.5f  (train EMA %.5f)", at_epoch, hl, running_loss);
+        if (hl < stats.best_holdout) {
+            net.finalize_training(); // brings lazily-decayed rows up to date, as before any export
+            auto snapshot = Inference::make();
+            net.quantize_into(*snapshot);
+            const std::string tmp_path = net_path + ".tmp";
+            std::error_code ec;
+            if (snapshot->save(tmp_path)) std::filesystem::rename(tmp_path, net_path, ec);
+            else ec = std::make_error_code(std::errc::io_error);
+            if (ec) {
+                std::printf("  WARNING: could not save checkpoint to %s: %s", net_path.c_str(), ec.message().c_str());
+            } else {
+                stats.best_holdout = hl;
+                stats.best_holdout_epoch = at_epoch;
+                std::printf("  -> new best, saved to %s", net_path.c_str());
+            }
+        } else if (stats.best_holdout_epoch > 0) {
+            std::printf("  (best: %.5f at epoch %.2f)", stats.best_holdout, stats.best_holdout_epoch);
+        }
+        std::printf("\n");
+        std::fflush(stdout);
+    };
+
     for (int epoch = 0; epoch < args.epochs; ++epoch) {
         if (epoch > 0) std::shuffle(positions.begin(), positions.end(), shuffle_rng); // new batch composition every epoch
         for (long batch_start = 0; batch_start < long(positions.size()); batch_start += batch_size) {
             const long batch_end = std::min(batch_start + batch_size, long(positions.size()));
             const long n = batch_end - batch_start;
-            // One Gradients PER THREAD (a running sum over that thread's
-            // whole chunk), not one per sample: apply_gradients()'s merge
-            // step is itself O(entries * network_size) and single-threaded,
-            // so merging batch_size (e.g. 1024) individual per-sample
-            // Gradients there - rather than num_threads (e.g. 16) pre-summed
-            // partials - made it, not the parallel forward/backward passes,
-            // the actual bottleneck (that's also why CPU utilization looked
-            // low despite --threads being fully honored: most wall-clock
-            // time was one thread doing this merge while the others sat
-            // idle). See train_network.hpp's compute_gradients_range().
-            const std::size_t n_threads = std::size_t(num_threads); // named - avoids the "most vexing parse"
-            std::vector<typename Net::Gradients> partials(n_threads);
             const long per_thread = n / num_threads;
             const long remainder = n % num_threads;
-            std::vector<std::thread> pool;
-            pool.reserve(std::size_t(num_threads));
             for (int t = 0; t < num_threads; ++t) {
-                const long lo = long(t) * per_thread + std::min<long>(t, remainder);
-                const long hi = lo + per_thread + (t < remainder ? 1 : 0);
-                pool.emplace_back([&, t, lo, hi]() {
-                    typename Net::Gradients local;
-                    for (long i = lo; i < hi; ++i) {
-                        const auto& [fen, cp] = positions[std::size_t(batch_start + i)];
-                        chess_board board{};
-                        setup_fen_position(board, fen);
-                        nnue::train::TrainingSample sample = sample_from_board(board, cp);
-                        Net::add_gradients_into(local, net.compute_gradients(sample)); // const, safe concurrently
-                    }
-                    partials[std::size_t(t)] = std::move(local);
-                });
+                lo[std::size_t(t)] = long(t) * per_thread + std::min<long>(t, remainder);
+                hi[std::size_t(t)] = lo[std::size_t(t)] + per_thread + (t < remainder ? 1 : 0);
             }
-            for (auto& th : pool) th.join();
+            pool.run_batch(batch_start, lo, hi);
 
             const float batch_loss = net.apply_gradients(partials); // the one sequential part - now O(threads), not O(batch)
             done += n;
@@ -870,8 +1353,13 @@ TrainStats run_only_train(const Args& args, Net& net) {
             char suffix[64];
             std::snprintf(suffix, sizeof(suffix), "epoch %d/%d  loss=%.5f", epoch + 1, args.epochs, running_loss);
             print_progress_bar(done, total_steps, rate_ms, eta, suffix);
+
+            if (!holdout.empty() && ++batch_index % holdout_every == 0) check_holdout();
         }
     }
+    // The very last weights are a candidate too, even if the loop didn't end
+    // exactly on an evaluation interval.
+    if (!holdout.empty() && batch_index % holdout_every != 0) check_holdout();
     return stats;
 }
 
@@ -885,6 +1373,10 @@ int main(int argc, char** argv) {
         return 0;
     }
 
+    if ((!args.init_from.empty() || args.dense_updates || args.factorize) && args.mode != Mode::OnlyTrain) {
+        std::fprintf(stderr, "--init-from / --dense-updates / --factorize only work with --mode only_train\n");
+        return 1;
+    }
     std::printf("architecture: NNUE<%d,%d,%d,%d> (fixed at compile time)\n", NNUE_ACC_SIZE, NNUE_H1, NNUE_H2,
                 NNUE_H3);
     const char* mode_name =
@@ -907,8 +1399,40 @@ int main(int argc, char** argv) {
         std::string sf_path = find_stockfish();
         std::printf("using stockfish: %s\n", sf_path.c_str());
 
+        if (args.resume && args.mode != Mode::GenData)
+            throw std::runtime_error("--resume only works with --mode gen_data (training state isn't checkpointed)");
+
         const std::string dataset_path = args.name + ".dataset";
-        std::ofstream dataset_file(dataset_path);
+        DatasetStats dataset_stats;
+        std::vector<long> resumed_buckets(kNumPieceBuckets, 0);
+        long resumed = 0;
+        if (args.resume && std::filesystem::exists(dataset_path)) {
+            // Streams the existing file once: counts every complete line
+            // toward its piece-count bucket (so quotas continue where they
+            // left off) and remembers where the last COMPLETE line ends - a
+            // kill mid-write leaves a truncated last line (no '\n'), which is
+            // cut off below rather than kept as a corrupt sample.
+            std::ifstream existing(dataset_path);
+            std::string line;
+            std::uintmax_t good_bytes = 0;
+            while (std::getline(existing, line)) {
+                if (existing.eof()) break; // no trailing newline -> half-written line
+                good_bytes += line.size() + 1;
+                std::string fen;
+                int cp = 0;
+                if (!parse_dataset_line(line, fen, cp)) continue;
+                const int b = count_pieces_in_fen(fen) - kMinPieces;
+                if (b >= 0 && b < kNumPieceBuckets) ++resumed_buckets[std::size_t(b)];
+                const auto stm_at = line.find(';', line.find(';') + 1) + 1; // fen;cp;stm[;result]
+                dataset_stats.record(fen, cp, stm_at < line.size() ? line[stm_at] : 'w');
+                ++resumed;
+            }
+            existing.close();
+            std::filesystem::resize_file(dataset_path, good_bytes);
+            std::printf("resuming %s: %ld positions already present, %ld to go\n", dataset_path.c_str(), resumed,
+                        std::max<long>(0, args.samples - resumed));
+        }
+        std::ofstream dataset_file(dataset_path, args.resume ? std::ios::app : std::ios::trunc);
         if (!dataset_file) throw std::runtime_error("could not open " + dataset_path + " for writing");
 
         if (args.mode == Mode::Full) net = std::make_unique<Net>(args.lr, /*ft_weight_decay=*/1e-6f,
@@ -923,43 +1447,53 @@ int main(int argc, char** argv) {
         std::printf("== generating %ld Stockfish-evaluated positions (depth %d) across %d threads%s ==\n",
                     args.samples, args.depth, num_threads, net ? ", training on them" : "");
 
-        // Queue capacity: a handful of items per thread is plenty of slack for
-        // producers to run slightly ahead of the consumer without either side
-        // stalling on the other under normal conditions (see WorkQueue's
-        // comment on why the consumer essentially never falls behind).
-        WorkQueue queue(std::size_t(num_threads) * 8);
-        std::atomic<long> emitted{0};
+        // Queue capacity: a game hands over all its positions at once, so there
+        // is room for a few hundred per thread before a producer has to wait
+        // (see WorkQueue's comment on why the consumer essentially never falls
+        // behind).
+        WorkQueue queue(std::size_t(num_threads) * 256);
+        std::atomic<long> emitted{resumed};
         // One quota shared by all worker threads (see producer_worker()) -
         // std::vector, not std::array<std::atomic<long>, N>: atomics aren't
         // copyable, and a vector can still default-construct N of them
         // in place (each starts at 0) without needing that.
         std::vector<std::atomic<long>> bucket_counts(kNumPieceBuckets);
-        // Round UP: integer division would otherwise leave a few samples'
-        // worth of total quota capacity short of args.samples (e.g.
-        // 2000/31=64, 31*64=1984 - the last 16 would never be reachable,
-        // since every bucket would already report "full" once the walks
-        // that CAN still make progress run out). Rounding up gives every
-        // bucket a hair more headroom than strictly needed; the
-        // `emitted < total_samples` loop condition below still stops
-        // generation at exactly args.samples regardless.
-        const long target_per_bucket = std::max<long>(1, (args.samples + kNumPieceBuckets - 1) / kNumPieceBuckets);
+        for (int b = 0; b < kNumPieceBuckets; ++b) bucket_counts[std::size_t(b)].store(resumed_buckets[std::size_t(b)]);
+        // The quotas add up to at least args.samples (see bucket_targets()); the
+        // `emitted < total_samples` loop condition below still stops generation
+        // at exactly args.samples.
+        const std::vector<long> targets = bucket_targets(args.samples);
+        GenConfig gen_cfg;
+        gen_cfg.games = args.gen_games;
+        gen_cfg.game_fraction = args.game_fraction;
+        gen_cfg.random_move_prob = args.random_move_prob;
+        gen_cfg.late_random_move_prob = args.late_random_move_prob;
+        gen_cfg.max_abs_cp = args.max_abs_cp;
+        gen_cfg.quiet_only = args.quiet_filter;
+        gen_cfg.no_capture_positions = args.no_capture_positions;
+        std::printf("position source: %s, label filter: |cp| < %d%s%s\n", gen_cfg.games ? "played games + aimed walks" : "aimed random walks",
+                    gen_cfg.max_abs_cp, gen_cfg.quiet_only ? ", best move not a capture/promotion" : "",
+                    gen_cfg.no_capture_positions ? ", NO legal captures for the side to move" : "");
         std::vector<std::thread> workers;
         workers.reserve(std::size_t(num_threads));
         for (int t = 0; t < num_threads; ++t)
-            workers.emplace_back(producer_worker, t, std::ref(emitted), args.samples, target_per_bucket, args.depth,
-                                  std::cref(sf_path), std::ref(queue), std::ref(bucket_counts));
+            workers.emplace_back(producer_worker, t, std::ref(emitted), args.samples, std::cref(targets), args.depth,
+                                  std::cref(sf_path), std::ref(queue), std::ref(bucket_counts), std::cref(gen_cfg));
 
         phase_start = std::chrono::steady_clock::now();
         float running_loss = 0.0f;
         const long report_every = std::max<long>(1, args.samples / 20);
-        long consumed = 0;
-        DatasetStats dataset_stats;
+        long consumed = resumed;
+        long with_captures = 0; // of the positions generated in THIS run (resumed lines carry no such info)
         dataset_stats.piece_counts.reserve(std::size_t(args.samples));
         dataset_stats.cps.reserve(std::size_t(args.samples));
         GeneratedItem item;
         while (consumed < args.samples && queue.pop(item)) {
-            dataset_file << item.fen << ';' << item.cp << ';' << item.stm << '\n';
+            dataset_file << item.fen << ';' << item.cp << ';' << item.stm;
+            if (item.result != kResultUnknown) dataset_file << ';' << item.result;
+            dataset_file << '\n';
             dataset_stats.record(item.fen, item.cp, item.stm);
+            if (item.had_captures) ++with_captures;
             if (net) running_loss += net->train_step(item.sample);
             ++consumed;
 
@@ -971,7 +1505,7 @@ int main(int argc, char** argv) {
             }
             const double elapsed =
                 std::chrono::duration<double>(std::chrono::steady_clock::now() - phase_start).count();
-            const double rate_ms = elapsed * 1000.0 / double(consumed);
+            const double rate_ms = elapsed * 1000.0 / double(std::max<long>(1, consumed - resumed));
             const double eta = rate_ms / 1000.0 * double(args.samples - consumed);
             char suffix[64] = "";
             if (net) std::snprintf(suffix, sizeof(suffix), "loss=%.5f", final_loss);
@@ -982,19 +1516,46 @@ int main(int argc, char** argv) {
         dataset_file.close();
         std::printf("dataset written to %s\n", dataset_path.c_str());
         print_dataset_stats(dataset_stats);
+        if (consumed > resumed)
+            std::printf("Stellungen mit Schlagzug für den Zugberechtigten (dieser Lauf): %ld von %ld (%.1f%%)\n\n", with_captures,
+                        consumed - resumed, 100.0 * double(with_captures) / double(consumed - resumed));
 
         if (args.mode == Mode::GenData) return 0; // no network at all in this mode - nothing left to do
     }
 
     // --- Phase 1b: train on an already-generated dataset (only_train) -----
+    double best_holdout_epoch = 0.0; // > 0: <NAME>.nnue already holds the best checkpoint
     if (args.mode == Mode::OnlyTrain) {
+        // The best checkpoint is written to <NAME>.nnue DURING training, so an
+        // existing net of that name would be lost within the first minutes.
+        if (std::filesystem::exists(args.name + ".nnue"))
+            throw std::runtime_error(args.name + ".nnue already exists - pick a new --name so no existing net "
+                                                 "is overwritten");
         run_efficiency_check<NNUE_ACC_SIZE, NNUE_H1, NNUE_H2, NNUE_H3>();
         net = std::make_unique<Net>(args.lr, /*ft_weight_decay=*/1e-6f, /*hidden_weight_decay=*/1e-4f,
                                      args.lr_half_life);
+        if (!args.init_from.empty()) {
+            const std::string out_path = args.name + ".nnue";
+            auto pretrained = Inference::make();
+            if (!pretrained->load(args.init_from))
+                throw std::runtime_error("could not load --init-from network: " + args.init_from);
+            net->dequantize_from(*pretrained);
+            std::printf("fine-tuning from %s -> will write NEW net %s (source untouched)\n", args.init_from.c_str(),
+                        out_path.c_str());
+        }
+        if (args.factorize) {
+            net->set_factorized(true);
+            std::printf("factorized features: shared (piece, square) rows learned jointly, coalesced at export\n");
+        }
+        if (args.dense_updates) {
+            net->set_dense_updates(true);
+            std::printf("dense Adam updates for the feature transformer (exact momentum on every seen row)\n");
+        }
         phase_start = std::chrono::steady_clock::now();
         TrainStats stats = run_only_train(args, *net);
         best_loss = stats.best_loss;
         final_loss = stats.final_loss;
+        best_holdout_epoch = stats.best_holdout_epoch;
     }
 
     // --- Shared tail (full, only_train): quantize, save, sanity-check,
@@ -1005,9 +1566,22 @@ int main(int argc, char** argv) {
     double total_time_ms = std::chrono::duration<double, std::milli>(training_end - phase_start).count();
 
     auto quantized = Inference::make();
-    net->quantize_into(*quantized);
     const std::string net_path = args.name + ".nnue";
-    quantized->save(net_path);
+    if (best_holdout_epoch > 0) {
+        // Keep the checkpoint file as it is and load it back into the
+        // training net, so the sanity check, validation and leaderboard entry
+        // below describe the SAVED (best) network, not the last weights.
+        // Factorization must be off here: the file already contains the
+        // summed weights, the shared rows would otherwise be added twice.
+        if (!quantized->load(net_path)) throw std::runtime_error("could not reload best checkpoint " + net_path);
+        net->set_factorized(false);
+        net->dequantize_from(*quantized);
+        std::printf("\nkept the BEST network (held-out, epoch %.2f of %d) in %s\n", best_holdout_epoch, args.epochs,
+                    net_path.c_str());
+    } else {
+        net->quantize_into(*quantized);
+        quantized->save(net_path);
+    }
     std::printf("network written to %s\n", net_path.c_str());
 
     // Cheap regression check: does the trained network actually

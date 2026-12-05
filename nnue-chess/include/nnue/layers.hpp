@@ -23,8 +23,32 @@ struct AffineLayer {
     alignas(64) std::array<int32_t, OUT> biases{};
 
     void forward(const uint8_t* input, int32_t* output) const {
-        for (std::size_t o = 0; o < OUT; ++o) {
+        // rows lie back to back, so four can share one pass
+        constexpr std::size_t kInFours = IN % 32 == 0 ? OUT / 4 * 4 : 0;
+        for (std::size_t o = 0; o < kInFours; o += 4)
+            simd::affine4_i8(input, weights[o].data(), biases.data() + o, output + o, IN);
+        for (std::size_t o = kInFours; o < OUT; ++o) {
             output[o] = biases[o] + simd::dot_i8(input, weights[o].data(), IN);
+        }
+    }
+};
+
+// Same layer with int16 weights, for the tiny layers at the end of the
+// network (a few dozen inputs): int8 weights there mean every single weight
+// is rounded to a 1/64 grid, which is a large relative error when only ~1000
+// weights carry the whole final decision, and int16 costs nothing in speed at
+// that size.
+template <std::size_t IN, std::size_t OUT>
+struct AffineLayer16 {
+    alignas(64) std::array<std::array<int16_t, IN>, OUT> weights{};
+    alignas(64) std::array<int32_t, OUT> biases{};
+
+    void forward(const uint8_t* input, int32_t* output) const {
+        constexpr std::size_t kInFours = IN % 16 == 0 ? OUT / 4 * 4 : 0;
+        for (std::size_t o = 0; o < kInFours; o += 4)
+            simd::affine4_u8_i16(input, weights[o].data(), biases.data() + o, output + o, IN);
+        for (std::size_t o = kInFours; o < OUT; ++o) {
+            output[o] = biases[o] + simd::dot_u8_i16(input, weights[o].data(), IN);
         }
     }
 };

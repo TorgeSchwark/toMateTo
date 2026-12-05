@@ -18,6 +18,7 @@
 #include <array>
 #include <fstream>
 #include <memory>
+#include <string>
 
 #include "halfkp.hpp"
 #include "feature_transformer.hpp"
@@ -31,8 +32,10 @@ public:
     FeatureTransformer<ACC_SIZE> feature_transformer;
     AffineLayer<2 * ACC_SIZE, H1> layer1;
     AffineLayer<H1, H2> layer2;
-    AffineLayer<H2, H3> layer3;
-    AffineLayer<H3, 1> output_layer;
+    // The last two layers are tiny (a few dozen inputs) and carry the whole
+    // final decision, so they use int16 weights (AffineLayer16) - see there.
+    AffineLayer16<H2, H3> layer3;
+    AffineLayer16<H3, 1> output_layer;
 
     // Right-shifts that requantize each layer's wider accumulation back
     // down into the uint8 [0,127] range the next layer's int8 weights
@@ -44,14 +47,20 @@ public:
     // scale, QB=64 hidden-layer scale): the accumulator is already in "x127"
     // units so needs no shift (ft_shift=0), each hidden layer multiplies in
     // another factor of QB=64 that log2(64)=6 undoes (hidden_shift=6).
-    int ft_shift = 0;
+    //
+    // Current scheme (see train_network.hpp): the feature-transformer
+    // accumulator is kept in units of 1/(127 * 2^3) (int16 weights, ft_shift =
+    // 3), layer1/layer2 have int8 weights at scale 64 (hidden_shift = 6), and
+    // layer3/output have int16 weights at scale 1024 (hidden_shift16 = 10).
+    int ft_shift = 3;
     int hidden_shift = 6;
+    int hidden_shift16 = 10;
     // Final int32 output -> centipawns. Divide, don't shift, since this
     // factor is a training hyperparameter (see training's OUTPUT_SCALE),
     // not necessarily a power of two. Default matches QA*QB for the same
     // scheme, i.e. "the float output layer's raw value is already
     // centipawns" (see train_network.hpp).
-    float output_scale = 127.0f * 64.0f;
+    float output_scale = 127.0f * 1024.0f;
 
     // Evaluates the position `acc` currently represents, from
     // `side_to_move`'s point of view (positive = good for side_to_move).
@@ -75,7 +84,7 @@ public:
         alignas(64) int32_t out3[H3];
         alignas(64) uint8_t relu3[H3];
         layer3.forward(relu2, out3);
-        clipped_relu<H3>(out3, relu3, hidden_shift);
+        clipped_relu<H3>(out3, relu3, hidden_shift16);
 
         int32_t raw = 0;
         output_layer.forward(relu3, &raw);
@@ -113,9 +122,20 @@ public:
         return bool(f);
     }
 
+    // Reads both the current format (magic "NNU2": int16 feature transformer
+    // and int16 last two layers) and the legacy int8-everywhere one (magic
+    // "NNUE"), which is converted on load by rescaling the affected weights -
+    // exact, not approximate: every legacy weight/bias is multiplied by the
+    // power of two its layer's scale grew by, and the matching shift is
+    // raised by the same amount, so a legacy net evaluates identically.
     bool load(const std::string& path) {
         std::ifstream f(path, std::ios::binary);
         if (!f) return false;
+        uint32_t magic = 0;
+        f.read(reinterpret_cast<char*>(&magic), sizeof(magic));
+        if (!f) return false;
+        f.seekg(0);
+        if (magic == kMagicLegacy) return load_legacy(f);
         if (!read_header(f)) return false;
         read_raw(f, feature_transformer.weights);
         read_raw(f, feature_transformer.biases);
@@ -131,21 +151,27 @@ public:
     }
 
 private:
-    static constexpr uint32_t kMagic = 0x4E4E5545u; // "NNUE"
+    static constexpr uint32_t kMagic = 0x32554E4Eu;       // "NNU2" (current format)
+    static constexpr uint32_t kMagicLegacy = 0x4E4E5545u; // "NNUE" (int8 everywhere)
+    // Extra bits of scale the int16 parts gained over the legacy int8 scheme
+    // (see load_legacy()).
+    static constexpr int kFtExtraBits = 3;
+    static constexpr int kLayer16ExtraBits = 4;
 
     void write_header(std::ofstream& f) const {
-        uint32_t header[7] = {
+        uint32_t header[8] = {
             kMagic,
             static_cast<uint32_t>(ACC_SIZE), static_cast<uint32_t>(H1),
             static_cast<uint32_t>(H2), static_cast<uint32_t>(H3),
-            static_cast<uint32_t>(ft_shift), static_cast<uint32_t>(hidden_shift)
+            static_cast<uint32_t>(ft_shift), static_cast<uint32_t>(hidden_shift),
+            static_cast<uint32_t>(hidden_shift16)
         };
         f.write(reinterpret_cast<const char*>(header), sizeof(header));
         f.write(reinterpret_cast<const char*>(&output_scale), sizeof(output_scale));
     }
 
     bool read_header(std::ifstream& f) {
-        uint32_t header[7];
+        uint32_t header[8];
         f.read(reinterpret_cast<char*>(header), sizeof(header));
         if (!f) return false;
         if (header[0] != kMagic) return false;
@@ -154,8 +180,57 @@ private:
         }
         ft_shift = static_cast<int>(header[5]);
         hidden_shift = static_cast<int>(header[6]);
+        hidden_shift16 = static_cast<int>(header[7]);
         f.read(reinterpret_cast<char*>(&output_scale), sizeof(output_scale));
         return bool(f);
+    }
+
+    bool load_legacy(std::ifstream& f) {
+        uint32_t header[7];
+        f.read(reinterpret_cast<char*>(header), sizeof(header));
+        if (!f) return false;
+        if (header[1] != ACC_SIZE || header[2] != H1 || header[3] != H2 || header[4] != H3) return false;
+        const int old_ft_shift = static_cast<int>(header[5]);
+        const int old_hidden_shift = static_cast<int>(header[6]);
+        float old_output_scale = 0.0f;
+        f.read(reinterpret_cast<char*>(&old_output_scale), sizeof(old_output_scale));
+
+        auto ft_w = std::make_unique<std::array<std::array<int8_t, ACC_SIZE>, NUM_FEATURES>>();
+        std::array<int16_t, ACC_SIZE> ft_b{};
+        auto l1 = std::make_unique<AffineLayer<2 * ACC_SIZE, H1>>();
+        auto l2 = std::make_unique<AffineLayer<H1, H2>>();
+        auto l3 = std::make_unique<AffineLayer<H2, H3>>();
+        auto out = std::make_unique<AffineLayer<H3, 1>>();
+        read_raw(f, *ft_w);
+        read_raw(f, ft_b);
+        read_raw(f, l1->weights); read_raw(f, l1->biases);
+        read_raw(f, l2->weights); read_raw(f, l2->biases);
+        read_raw(f, l3->weights); read_raw(f, l3->biases);
+        read_raw(f, out->weights); read_raw(f, out->biases);
+        if (!f) return false;
+
+        auto sat16 = [](int32_t v) { return static_cast<int16_t>(v > 32767 ? 32767 : (v < -32768 ? -32768 : v)); };
+        for (std::size_t i = 0; i < NUM_FEATURES; ++i)
+            for (std::size_t d = 0; d < ACC_SIZE; ++d)
+                feature_transformer.weights[i][d] = sat16(int32_t((*ft_w)[i][d]) * (1 << kFtExtraBits));
+        for (std::size_t d = 0; d < ACC_SIZE; ++d)
+            feature_transformer.biases[d] = sat16(int32_t(ft_b[d]) * (1 << kFtExtraBits));
+        layer1 = *l1;
+        layer2 = *l2;
+        for (std::size_t o = 0; o < H3; ++o) {
+            for (std::size_t i = 0; i < H2; ++i)
+                layer3.weights[o][i] = int16_t(int32_t(l3->weights[o][i]) * (1 << kLayer16ExtraBits));
+            layer3.biases[o] = l3->biases[o] * (1 << kLayer16ExtraBits);
+        }
+        for (std::size_t i = 0; i < H3; ++i)
+            output_layer.weights[0][i] = int16_t(int32_t(out->weights[0][i]) * (1 << kLayer16ExtraBits));
+        output_layer.biases[0] = out->biases[0] * (1 << kLayer16ExtraBits);
+
+        ft_shift = old_ft_shift + kFtExtraBits;
+        hidden_shift = old_hidden_shift;
+        hidden_shift16 = old_hidden_shift + kLayer16ExtraBits;
+        output_scale = old_output_scale * float(1 << kLayer16ExtraBits);
+        return true;
     }
 
     template <typename T>

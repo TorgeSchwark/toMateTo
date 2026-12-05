@@ -66,7 +66,24 @@ struct NnueBucket {
     int min_pieces;
     int max_pieces;
     const SearchNet* net;
+    // Optional second criterion: the material balance (P1 N3 B3 R5 Q9, own
+    // minus opponent, seen by the side to move), or with abs_diff its size.
+    // Needs nets that share their first layer (see
+    // nnue_buckets_share_transformer): the balance flips with the side to
+    // move, so the net is picked when a position is evaluated.
+    int min_diff = -999;
+    int max_diff = 999;
+    bool abs_diff = false;
 };
+
+// The part of a --net-buckets entry before the ':', "MIN-MAX" optionally
+// followed by "@LO..HI" (balance) or "@~LO..HI" (size of the balance).
+// Fills everything but `net`; false if it does not parse.
+bool parse_bucket_range(const std::string& text, NnueBucket& out);
+
+// True if every net has the same first layer. The search then keeps one
+// accumulator when the bucket changes instead of rebuilding it.
+bool nnue_buckets_share_transformer(const std::vector<NnueBucket>& buckets);
 
 // Checks that `buckets` partitions [2,32] exactly - no gaps, no overlaps
 // (order in the vector doesn't matter, this sorts a copy). Returns "" if
@@ -107,6 +124,29 @@ std::string alpha_beta_tt_toMateTo(std::string fen_position, double time_limit_s
 // Iterative-deepening depth the most recent alpha_beta_tt_toMateTo() call on
 // this thread actually completed (see its definition's comment).
 int nnue_search_last_depth();
+
+// The positions of the game that came before the one searched next, oldest
+// first, as calculate_hash() values - those since the last capture or pawn move
+// are enough. Without it the search cannot see repetitions of game positions.
+// Applies to the next alpha_beta_tt_toMateTo() call only.
+void nnue_search_set_game_history(const std::vector<uint64_t>& earlier_keys);
+
+// For front ends (testing/nnue_uci.cpp), all per search thread:
+constexpr int NNUE_NO_SCORE = -2147483647;  // tablebase or only move: nothing was searched
+int nnue_search_last_score();                // side to move's view, centipawns
+uint64_t nnue_search_last_nodes();
+void nnue_search_set_max_depth(int depth);   // for fixed-depth searches; 64 = no limit
+// Stop after this many nodes (0 = no limit). Test games with a node limit give
+// the same result however busy the machine is.
+void nnue_search_set_node_limit(uint64_t nodes);
+void nnue_search_clear_tt();                 // forget everything about earlier positions
+int nnue_search_static_eval(const chess_board& board);  // the net alone, side to move's view
+constexpr int NNUE_MATE_SCORE = 99998;  // a mate in n plies scores NNUE_MATE_SCORE - n
+// Analysis (the website's best lines): while a list is set, the root leaves out
+// these moves (Move::move values) and takes no shortcut (only move, tablebase),
+// so every line comes with a searched score. nullptr (the default) is normal
+// play. The list must stay alive while searching.
+void nnue_search_set_analysis(const std::vector<std::uint16_t>* excluded_root_moves);
 
 // Testing-only (see tests/test_nnue_accumulator.cpp): applies `m` to
 // `board` via the exact same incremental-accumulator code path real search

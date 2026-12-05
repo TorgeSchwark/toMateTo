@@ -7,12 +7,22 @@
 #include <map>
 #include <string>
 #include <thread>
+
+#if defined(__x86_64__) || defined(__i386__)
 #include <x86intrin.h>
 
 static inline uint64_t cpu_cycles()
 {
     return __rdtsc();
 }
+#else
+// Kein rdtsc ausserhalb von x86 (z.B. Raspberry Pi): Nanosekunden zaehlen.
+static inline uint64_t cpu_cycles()
+{
+    return static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(
+        std::chrono::steady_clock::now().time_since_epoch()).count());
+}
+#endif
 
 class Profiler
 {

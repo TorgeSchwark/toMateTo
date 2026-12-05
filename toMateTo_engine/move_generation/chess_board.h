@@ -76,7 +76,6 @@ struct one_side
     update_side(); // setzt side_all = kombiniertes Bitboard
 }
 
-
 };
 
 

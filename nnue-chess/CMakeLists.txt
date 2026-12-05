@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.16)
-project(nnue_chess CXX)
+project(nnue_chess CXX C) # C: third_party/fathom's tbprobe.c (Syzygy tablebase probing)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -98,6 +98,15 @@ set(NNUE_H3 32 CACHE STRING "Hidden layer 3 width")
 
 get_filename_component(TOMATETO_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/.." ABSOLUTE)
 
+# Quantization-aware-training parity: float training forward pass == exported
+# integer network (see the test's header comment). Header-only, no engine needed.
+add_executable(test_qat_parity tests/test_qat_parity.cpp)
+target_include_directories(test_qat_parity PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/training)
+target_compile_definitions(test_qat_parity PRIVATE
+  NNUE_ACC_SIZE=${NNUE_ACC_SIZE} NNUE_H1=${NNUE_H1} NNUE_H2=${NNUE_H2} NNUE_H3=${NNUE_H3})
+target_link_libraries(test_qat_parity PRIVATE nnue)
+add_test(NAME qat_parity COMMAND test_qat_parity)
+
 if(UNIX AND EXISTS "${TOMATETO_ROOT}/toMateTo_engine/move_generation/chess_board.cpp")
   add_executable(full_cycle
     training/full_cycle.cpp
@@ -116,8 +125,11 @@ if(UNIX AND EXISTS "${TOMATETO_ROOT}/toMateTo_engine/move_generation/chess_board
     NNUE_H1=${NNUE_H1}
     NNUE_H2=${NNUE_H2}
     NNUE_H3=${NNUE_H3}
-    TABLE_DIR_PATH="${TOMATETO_ROOT}/toMateTo_engine/table_generation/tables"
+    # The move generator rewrites its magic-table files on every start; they go
+    # into the build folder, not into the parent engine's own table folder.
+    TABLE_DIR_PATH="${CMAKE_BINARY_DIR}/tables"
   )
+  file(MAKE_DIRECTORY "${CMAKE_BINARY_DIR}/tables")
   target_link_libraries(full_cycle PRIVATE nnue Threads::Threads)
 
   # --- Move-legality fuzzer: plays random games against the PARENT engine's
@@ -203,21 +215,25 @@ set(TESTENGINE_SOURCES
   engine/toMateTo_engine/table_generation/TT.cpp
   engine/toMateTo_engine/toMateTo/eval.cpp
   engine/toMateTo_engine/toMateTo/toMateTo_nnue.cpp
+  engine/toMateTo_engine/toMateTo/tablebase.cpp
+  third_party/fathom/src/tbprobe.c # #includes tbchess.c itself - do not add that separately (duplicate symbols)
 )
 
 if(UNIX AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/engine/toMateTo_engine/toMateTo/toMateTo_nnue.cpp")
   add_executable(test_nnue_accumulator tests/test_nnue_accumulator.cpp ${TESTENGINE_SOURCES})
   target_include_directories(test_nnue_accumulator PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/engine
                                                             ${CMAKE_CURRENT_SOURCE_DIR}/engine/toMateTo_engine
-                                                            ${CMAKE_CURRENT_SOURCE_DIR}/include)
+                                                            ${CMAKE_CURRENT_SOURCE_DIR}/include
+                                                            ${CMAKE_CURRENT_SOURCE_DIR}/third_party/fathom/src)
   target_compile_definitions(test_nnue_accumulator PRIVATE
     NNUE_ACC_SIZE=${NNUE_ACC_SIZE}
     NNUE_H1=${NNUE_H1}
     NNUE_H2=${NNUE_H2}
     NNUE_H3=${NNUE_H3}
     TABLE_DIR_PATH="${CMAKE_CURRENT_SOURCE_DIR}/engine/toMateTo_engine/table_generation/tables"
+    TB_NO_HELPER_API
   )
-  target_link_libraries(test_nnue_accumulator PRIVATE nnue)
+  target_link_libraries(test_nnue_accumulator PRIVATE nnue Threads::Threads) # Threads::Threads: Fathom uses pthread_mutex directly
   add_test(NAME nnue_accumulator_correctness COMMAND test_nnue_accumulator)
 
   # --- strength_match: plays TestEngine vs. Elo-capped Stockfish, --------
@@ -226,15 +242,68 @@ if(UNIX AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/engine/toMateTo_engine/toMateTo/
   target_include_directories(strength_match PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/engine
                                                      ${CMAKE_CURRENT_SOURCE_DIR}/engine/toMateTo_engine
                                                      ${CMAKE_CURRENT_SOURCE_DIR}/include
-                                                     ${CMAKE_CURRENT_SOURCE_DIR}/training)
+                                                     ${CMAKE_CURRENT_SOURCE_DIR}/training
+                                                     ${CMAKE_CURRENT_SOURCE_DIR}/third_party/fathom/src)
   target_compile_definitions(strength_match PRIVATE
     NNUE_ACC_SIZE=${NNUE_ACC_SIZE}
     NNUE_H1=${NNUE_H1}
     NNUE_H2=${NNUE_H2}
     NNUE_H3=${NNUE_H3}
     TABLE_DIR_PATH="${CMAKE_CURRENT_SOURCE_DIR}/engine/toMateTo_engine/table_generation/tables"
+    TABLEBASE_DIR_PATH="${CMAKE_CURRENT_SOURCE_DIR}/tablebases/3-4-5"
+    TB_NO_HELPER_API
   )
   target_link_libraries(strength_match PRIVATE nnue Threads::Threads)
+
+  # --- nnue_uci: the same engine as a UCI program (chess GUIs, measurements) ---
+  add_executable(nnue_uci testing/nnue_uci.cpp ${TESTENGINE_SOURCES})
+  target_include_directories(nnue_uci PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/engine
+                                               ${CMAKE_CURRENT_SOURCE_DIR}/engine/toMateTo_engine
+                                               ${CMAKE_CURRENT_SOURCE_DIR}/include
+                                               ${CMAKE_CURRENT_SOURCE_DIR}/third_party/fathom/src)
+  target_compile_definitions(nnue_uci PRIVATE
+    NNUE_ACC_SIZE=${NNUE_ACC_SIZE}
+    NNUE_H1=${NNUE_H1}
+    NNUE_H2=${NNUE_H2}
+    NNUE_H3=${NNUE_H3}
+    TABLE_DIR_PATH="${CMAKE_CURRENT_SOURCE_DIR}/engine/toMateTo_engine/table_generation/tables"
+    TABLEBASE_DIR_PATH="${CMAKE_CURRENT_SOURCE_DIR}/tablebases/3-4-5"
+    TB_NO_HELPER_API
+  )
+  target_link_libraries(nnue_uci PRIVATE nnue Threads::Threads)
+
+  # The engine is compiled for this machine's CPU: on Intel 12th generation and
+  # newer that turns on the AVX-VNNI path of simd.hpp (about 15 % more speed).
+  # The result is the same either way. OFF gives binaries for any AVX2 CPU.
+  option(NNUE_NATIVE "Compile the engine targets with -march=native" ON)
+  include(CheckCXXCompilerFlag)
+  check_cxx_compiler_flag(-march=native NNUE_HAS_MARCH_NATIVE)
+  if(NNUE_NATIVE AND NNUE_HAS_MARCH_NATIVE)
+    foreach(engine_target strength_match nnue_uci test_nnue_accumulator)
+      target_compile_options(${engine_target} PRIVATE -march=native)
+    endforeach()
+  endif()
+
+  # --- Tablebase probing correctness check - see tests/test_tablebase.cpp.
+  # Only needs move generation + tablebase.cpp, not the NNUE search itself,
+  # but shares TESTENGINE_SOURCES anyway (simplest way to get chess_board.cpp
+  # etc. linked in) - the extra objects cost nothing worth avoiding.
+  add_executable(test_tablebase tests/test_tablebase.cpp ${TESTENGINE_SOURCES})
+  target_include_directories(test_tablebase PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/engine
+                                                     ${CMAKE_CURRENT_SOURCE_DIR}/engine/toMateTo_engine
+                                                     ${CMAKE_CURRENT_SOURCE_DIR}/include
+                                                     ${CMAKE_CURRENT_SOURCE_DIR}/third_party/fathom/src)
+  target_compile_definitions(test_tablebase PRIVATE
+    NNUE_ACC_SIZE=${NNUE_ACC_SIZE}
+    NNUE_H1=${NNUE_H1}
+    NNUE_H2=${NNUE_H2}
+    NNUE_H3=${NNUE_H3}
+    TABLEBASE_DIR_PATH="${CMAKE_CURRENT_SOURCE_DIR}/tablebases/3-4-5"
+    TB_NO_HELPER_API
+  )
+  target_link_libraries(test_tablebase PRIVATE nnue Threads::Threads)
+  add_test(NAME tablebase_correctness COMMAND test_tablebase)
+
   if(NNUE_DEBUG_LEGALITY)
     target_compile_definitions(strength_match PRIVATE NNUE_DEBUG_LEGALITY)
     target_compile_definitions(test_nnue_accumulator PRIVATE NNUE_DEBUG_LEGALITY)

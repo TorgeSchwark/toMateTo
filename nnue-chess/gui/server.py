@@ -53,7 +53,7 @@ build_lock = threading.Lock()
 
 PROGRESS_RE = re.compile(
     r"\[(?P<bar>[=> ]*)\]\s*(?P<pct>\d+)%\s*\((?P<cur>\d+)/(?P<tot>\d+)\)\s*"
-    r"(?P<rate>[\d.]+)ms/item\s*ETA\s*(?P<eta>\d+)s(?:\s{2,}(?P<suffix>.*))?"
+    r"(?P<rate>[\d.]+)ms/item\s*ETA\s*(?P<eta>\d+)s(?:\s{2,}(?P<suffix>[^\r\n]*))?"
 )
 
 
@@ -66,9 +66,26 @@ def collapse_progress_bar(text: str) -> str:
     return "\n".join(line.split("\r")[-1] if "\r" in line else line for line in lines)
 
 
+LOG_TAIL_BYTES = 512 * 1024
+
+
+def read_log_tail(log_path: Path) -> str:
+    """Only the last LOG_TAIL_BYTES of the file - never the whole thing. Job
+    logs can reach multiple GB (a progress bar redrawn per sample over a
+    100M-sample run); reading one whole with read_text() on every poll made
+    this process balloon to ~14GB RSS and get OOM-killed, taking the machine
+    down with it."""
+    with open(log_path, "rb") as f:
+        f.seek(0, 2)
+        size = f.tell()
+        f.seek(max(0, size - LOG_TAIL_BYTES))
+        data = f.read()
+    return data.decode("utf-8", errors="replace")
+
+
 def read_progress(log_path: Path):
     try:
-        raw = log_path.read_text(errors="replace")
+        raw = read_log_tail(log_path)
     except FileNotFoundError:
         return None, ""
     clean = collapse_progress_bar(raw)
@@ -563,6 +580,10 @@ class Handler(BaseHTTPRequestHandler):
                     "--lr-half-life", str(body.get("lr_half_life", "100000"))]
             if mode in ("full", "gen_data"):
                 argv += ["--depth", str(int(body.get("depth", 10))), "--samples", str(int(body.get("samples", 20000)))]
+                if body.get("gen_source") in ("games", "random"):
+                    argv += ["--gen-source", body["gen_source"]]
+                if body.get("no_capture_positions"):
+                    argv += ["--no-capture-positions"]
             if mode == "only_train":
                 dataset = body.get("dataset", "")
                 if not dataset:
@@ -573,6 +594,17 @@ class Handler(BaseHTTPRequestHandler):
                 piece_min, piece_max = int(body.get("piece_min", 2)), int(body.get("piece_max", 32))
                 if piece_min > 2 or piece_max < 32:
                     argv += ["--piece-min", str(piece_min), "--piece-max", str(piece_max)]
+                init_from = body.get("init_from", "")
+                if init_from:
+                    if not re.fullmatch(r"[A-Za-z0-9_.\-]+\.nnue", init_from):
+                        raise RuntimeError("Ungültiger Netz-Name für --init-from")
+                    argv += ["--init-from", init_from]
+                if body.get("dense_updates"):
+                    argv += ["--dense-updates"]
+                if body.get("factorize"):
+                    argv += ["--factorize"]
+                if str(body.get("holdout", "")).strip() != "":
+                    argv += ["--holdout", str(int(body["holdout"]))]
             if threads > 0:
                 argv += ["--threads", str(threads)]
             job_id = start_job("full_cycle", argv, threads, {"name": name, "mode": mode})

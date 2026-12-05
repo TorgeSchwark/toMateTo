@@ -67,6 +67,16 @@ int main() {
 
     nnue_search_init_thread(net.get());
 
+    // Regression: the search's delta pruning needs the PeSTO tables. When
+    // they weren't initialized every piece was worth 0 and quiescence skipped
+    // all captures once behind.
+    const int queen_value = pesto_piece_value(QUEEN, D4, true, 24, SQ_NONE);
+    if (queen_value < 500) {
+        std::fprintf(stderr, "FAIL: pruning tables not initialized (queen value %d)\n", queen_value);
+        return 1;
+    }
+    std::printf("pruning tables initialized (queen value for delta pruning: %d)\n", queen_value);
+
     constexpr int kGames = 300;
     constexpr int kMaxPlies = 100;
     long total_moves = 0;

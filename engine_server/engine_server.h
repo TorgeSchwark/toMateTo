@@ -4,6 +4,7 @@
 #include "testing/engine_match.h"
 
 #include <arpa/inet.h>
+#include <fcntl.h>
 #include <netinet/in.h>
 #include <semaphore.h>
 #include <signal.h>
@@ -12,10 +13,13 @@
 #include <sys/types.h>
 #include <unistd.h>
 
+#include <algorithm>
 #include <cctype>
 #include <cerrno>
 #include <cstdint>
+#include <ctime>
 #include <cstdlib>
+#include <iomanip>
 #include <stdexcept>
 #include <cstring>
 #include <fstream>

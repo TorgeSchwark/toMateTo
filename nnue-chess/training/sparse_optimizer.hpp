@@ -33,6 +33,8 @@
 #include <cstddef>
 #include <vector>
 #include <cmath>
+#include <algorithm>
+#include <thread>
 
 namespace nnue::train {
 
@@ -58,7 +60,7 @@ public:
                      float weight_decay = 0.0f, float lr_half_life = 100000.0f)
         : num_rows_(num_rows), base_lr_(lr), lr_half_life_(lr_half_life), beta1_(beta1), beta2_(beta2), eps_(eps),
           wd_(weight_decay), weights_(num_rows * DIM, 0.0f), m_(num_rows * DIM, 0.0f), v_(num_rows * DIM, 0.0f),
-          last_step_(num_rows, 0) {}
+          last_step_(num_rows, 0), touched_(num_rows, 0) {}
 
     std::size_t num_rows() const { return num_rows_; }
     float* row(std::size_t r) { return &weights_[r * DIM]; }
@@ -68,6 +70,52 @@ public:
     // calls for that batch (all rows touched within one batch share the same
     // step index, which is what makes bias correction well-defined).
     void begin_step() { ++step_; }
+
+    // Exact (dense) Adam semantics instead of the lazy shortcut. The lazy
+    // version only moves a row on steps where it received a gradient, and
+    // just decays its m/v in between. Real Adam keeps moving a row with its
+    // leftover momentum on every following step too (m decays by beta1 per
+    // step, so ~1/(1-beta1) = 10x the single-step update is delivered in
+    // total) - for a rarely-active feature the lazy version therefore
+    // applies roughly a tenth of what dense Adam would. Dense mode delivers
+    // that momentum: end_step() (call once after all apply_gradient() calls
+    // of a batch) advances every previously-touched row that had no
+    // gradient this step by one zero-gradient Adam step. Costs O(touched
+    // rows * DIM) per step instead of O(rows in this batch * DIM), so it's
+    // meant for a short low-LR fine-tune at the end, not for the whole run.
+    void set_dense(bool dense) { dense_ = dense; }
+    bool dense() const { return dense_; }
+
+    void end_step() {
+        if (!dense_) return;
+        const float lr = lr_schedule(base_lr_, lr_half_life_, step_);
+        const float bc1 = 1.0f - std::pow(beta1_, float(step_));
+        const float bc2 = 1.0f - std::pow(beta2_, float(step_));
+        auto advance_rows = [&](std::size_t lo, std::size_t hi) {
+            for (std::size_t r = lo; r < hi; ++r) {
+                if (!touched_[r] || last_step_[r] == step_) continue;
+                float* w = &weights_[r * DIM];
+                float* m = &m_[r * DIM];
+                float* v = &v_[r * DIM];
+                for (std::size_t i = 0; i < DIM; ++i) {
+                    w[i] -= lr * wd_ * w[i];
+                    m[i] *= beta1_;
+                    v[i] *= beta2_;
+                    w[i] -= lr * (m[i] / bc1) / (std::sqrt(v[i] / bc2) + eps_);
+                }
+                last_step_[r] = step_;
+            }
+        };
+        const std::size_t n_threads = std::max<std::size_t>(1, std::thread::hardware_concurrency());
+        const std::size_t per = (num_rows_ + n_threads - 1) / n_threads;
+        std::vector<std::thread> ts;
+        ts.reserve(n_threads);
+        for (std::size_t t = 0; t < n_threads; ++t) {
+            const std::size_t lo = t * per, hi = std::min(num_rows_, lo + per);
+            if (lo < hi) ts.emplace_back(advance_rows, lo, hi);
+        }
+        for (auto& th : ts) th.join();
+    }
 
     float current_lr() const { return lr_schedule(base_lr_, lr_half_life_, step_); }
 
@@ -92,6 +140,7 @@ public:
             w[i] -= lr * mhat / (std::sqrt(vhat) + eps_);
         }
         last_step_[r] = step_;
+        touched_[r] = 1;
     }
 
     // Brings every row fully current (applies any pending no-gradient decay
@@ -136,7 +185,9 @@ private:
     float base_lr_, lr_half_life_, beta1_, beta2_, eps_, wd_;
     std::vector<float> weights_, m_, v_;
     std::vector<std::uint64_t> last_step_;
+    std::vector<std::uint8_t> touched_; // row has ever received a gradient (only rows with m/v != 0 need dense advancing)
     std::uint64_t step_ = 0;
+    bool dense_ = false;
 };
 
 // Plain (dense) AdamW for the small hidden/output layers - they have only a

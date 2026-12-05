@@ -28,7 +28,12 @@ template <std::size_t ACC_SIZE>
 struct FeatureTransformer {
     static constexpr std::size_t kAccSize = ACC_SIZE;
 
-    alignas(64) std::array<std::array<int8_t, ACC_SIZE>, NUM_FEATURES> weights{};
+    // int16 weights (not int8): the accumulator is kept in units of
+    // 1/(127 * 2^ft_shift) - see NNUE::ft_shift - so a weight can be
+    // represented 2^ft_shift times finer than the plain int8 scheme allowed,
+    // and isn't capped at +/-1.0. The extra precision is undone by the
+    // ft_shift right-shift in the ClippedReLU that feeds the first dense layer.
+    alignas(64) std::array<std::array<int16_t, ACC_SIZE>, NUM_FEATURES> weights{};
     alignas(64) std::array<int16_t, ACC_SIZE> biases{};
 
     // acc := biases  (the state before any feature is added)
@@ -38,12 +43,32 @@ struct FeatureTransformer {
 
     // acc += weights[feature]   (a piece appeared for this perspective)
     void add_feature(int16_t* acc, int feature_index) const {
-        simd::add_row_i8_to_i16(acc, weights[static_cast<std::size_t>(feature_index)].data(), ACC_SIZE);
+        simd::add_row_i16_to_i16(acc, weights[static_cast<std::size_t>(feature_index)].data(), ACC_SIZE);
     }
 
     // acc -= weights[feature]   (a piece disappeared for this perspective)
     void remove_feature(int16_t* acc, int feature_index) const {
-        simd::sub_row_i8_from_i16(acc, weights[static_cast<std::size_t>(feature_index)].data(), ACC_SIZE);
+        simd::sub_row_i16_from_i16(acc, weights[static_cast<std::size_t>(feature_index)].data(), ACC_SIZE);
+    }
+
+    // dst = src + weights[adds] - weights[subs] in one pass. A chess move gives
+    // at most 1 added and 2 removed features per perspective.
+    void combine(int16_t* dst, const int16_t* src, const int* adds, int n_add, const int* subs, int n_sub) const {
+        const int16_t* a[1] = {n_add > 0 ? row(adds[0]) : nullptr};
+        const int16_t* s[2] = {n_sub > 0 ? row(subs[0]) : nullptr, n_sub > 1 ? row(subs[1]) : nullptr};
+        if (n_add == 1 && n_sub == 1) simd::combine_rows_i16<1, 1>(dst, src, a, s, ACC_SIZE);
+        else if (n_add == 1 && n_sub == 2) simd::combine_rows_i16<1, 2>(dst, src, a, s, ACC_SIZE);
+        else if (n_add == 0 && n_sub == 1) simd::combine_rows_i16<0, 1>(dst, src, a, s, ACC_SIZE);
+        else {  // nothing changed (the usual case here), or any other combination
+            if (dst != src) std::memcpy(dst, src, sizeof(int16_t) * ACC_SIZE);
+            for (int k = 0; k < n_add; ++k) add_feature(dst, adds[k]);
+            for (int k = 0; k < n_sub; ++k) remove_feature(dst, subs[k]);
+        }
+    }
+
+private:
+    const int16_t* row(int feature_index) const {
+        return weights[static_cast<std::size_t>(feature_index)].data();
     }
 };
 

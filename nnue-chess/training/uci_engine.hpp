@@ -89,13 +89,28 @@ public:
     // network at least learns "this is decisive", without the exact mate
     // distance.
     int evaluate(const std::string& fen, int depth) {
+        std::string ignored;
+        return evaluate_with_move(fen, depth, ignored);
+    }
+
+    // Same search, but also returns Stockfish's chosen move (UCI notation,
+    // "e2e4"/"e7e8q") - one search serves both as the training label and as
+    // the move to play next, so generating positions from played games costs
+    // no extra searches.
+    int evaluate_with_move(const std::string& fen, int depth, std::string& best_move_out) {
         send("position fen " + fen);
         send("go depth " + std::to_string(depth));
 
         int last_cp = 0;
         bool got_score = false;
         std::string line;
+        best_move_out.clear();
         while (read_line(line)) {
+            if (line.rfind("bestmove", 0) == 0) {
+                const std::size_t start = 9;
+                const std::size_t end = line.find_first_of(" \r\n", start);
+                best_move_out = line.substr(start, end == std::string::npos ? std::string::npos : end - start);
+            }
             if (auto pos = line.find("score cp "); pos != std::string::npos) {
                 last_cp = std::stoi(line.substr(pos + 9));
                 got_score = true;

@@ -1,19 +1,5 @@
 #include "chess_board.h"
 
-
-
-// ============================================================
-//  Move-Ausgabe
-// ============================================================
-
-
-
-
-
-
-// ============================================================
-//  Bauern
-// ============================================================
 static inline void find_different_pawn_moves(Bitboard pawns, Bitboard empty, one_side* player, one_side* enemy,
                                              chess_board* cb, Bitboard* results)
 {
@@ -101,9 +87,8 @@ static inline void find_pawn_moves(MoveStacks* moves, chess_board* cb, one_side*
     add_all_pawn_moves(results, moves, cb->whites_turn);
 }
 
-// ============================================================
-//  Springer / Läufer / Türme / Damen
-// ============================================================
+
+
 static inline void find_knight_moves(MoveStacks* moves, chess_board* cb, one_side* player, one_side* enemy)
 {
     Bitboard knights = player->knights & ~cb->pinned_pieces;   // gepinnte Springer können nie ziehen

@@ -329,8 +329,6 @@ PestoEvalResult pesto_eval(
     one_side* black
 )
 {
-    Profiler::Scope profile("eval");
-
     int pesto_mg[2] = {0, 0};
     int pesto_eg[2] = {0, 0};
     int pesto_gamePhase = 0;

@@ -115,8 +115,8 @@ static uint64_t hash_side(
 
 uint64_t calculate_hash(chess_board* board)
 {
-
-    Profiler::Scope profile("calculate_hash");
+    // (no Profiler::Scope here: this runs at every search node, and the scope
+    // costs two string-keyed map lookups per call)
     uint64_t hash = 0;
 
     // White pieces

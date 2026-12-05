@@ -462,7 +462,30 @@ async function analyzeDataset() {
 
 document.getElementById("dataset-analyze").addEventListener("click", analyzeDataset);
 
+// setInterval below fires every 1500ms regardless of whether the previous
+// refresh() finished - each call does several sequential `await fetch(...)`s
+// (status, loss curve, leaderboards, dataset/network lists), so once the
+// GUI has been open a while and any of those gets slow (a growing loss.csv,
+// a large job log), refresh() can easily take longer than 1500ms. Without
+// this guard, every tick still fires a NEW overlapping refresh() call, and
+// they pile up - dozens of concurrent in-flight requests for the same
+// endpoints, resolving out of order, each one's drawLossChart() call
+// stomping on whichever one just rendered. The loss chart doesn't just look
+// wrong then, it can show an arbitrary EARLIER, shorter run of the data
+// because a slow, long-stale fetch happens to resolve last.
+let refreshInFlight = false;
+
 async function refresh() {
+  if (refreshInFlight) return; // previous tick still running - skip, don't stack another one
+  refreshInFlight = true;
+  try {
+    await refreshOnce();
+  } finally {
+    refreshInFlight = false;
+  }
+}
+
+async function refreshOnce() {
   const res = await fetch("/api/status");
   const state = await res.json();
 
@@ -492,6 +515,7 @@ async function refresh() {
   renderStrengthLeaderboard(state.strength_leaderboard);
   await populateSelect($("#fc-dataset"), state.datasets, state.datasets.length ? null : "(keine .dataset Dateien gefunden)");
   await populateSelect($("#sp-init-from"), state.networks, "(keins)");
+  await populateSelect($("#fc-init-from"), state.networks, "(keins - von Null trainieren)");
   await populateSelect($("#st-net"), state.networks, state.networks.length ? null : "(keine .nnue Dateien gefunden)");
   latestNetworks = state.networks || [];
   $$("#st-bucket-rows .bucket-net").forEach(fillBucketNetSelect);

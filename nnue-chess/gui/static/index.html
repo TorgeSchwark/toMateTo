@@ -50,6 +50,16 @@
         <div class="fc-gen-fields">
           <label>Tiefe (--depth) <input type="number" name="depth" value="10"></label>
           <label>Samples (--samples) <input type="number" name="samples" value="20000"></label>
+          <label>Stellungsquelle (--gen-source)
+            <select name="gen_source">
+              <option value="games">games (Stockfish-Partien, saubere Labels)</option>
+              <option value="random">random (alte zufällige Züge)</option>
+            </select>
+          </label>
+          <label style="flex-direction:row; align-items:center; gap:8px;">
+            <input type="checkbox" name="no_capture_positions" style="width:auto;">
+            Nur ruhige Stellungen ohne Schlagzug (--no-capture-positions)
+          </label>
         </div>
         <div class="fc-train-fields hidden">
           <label>Datensatz (--dataset)
@@ -59,6 +69,24 @@
           <label>Batch-Size (--batch-size, 0=auto) <input type="number" name="batch_size" value="0"></label>
           <label>Figuren von (--piece-min) <input type="number" name="piece_min" value="2" min="2" max="32"></label>
           <label>Figuren bis (--piece-max) <input type="number" name="piece_max" value="32" min="2" max="32"></label>
+          <label>Fine-Tune von Netz (--init-from, optional)
+            <select name="init_from" id="fc-init-from"></select>
+          </label>
+          <label style="flex-direction:row; align-items:center; gap:8px;">
+            <input type="checkbox" name="dense_updates" style="width:auto;">
+            Dense Adam im Feature-Transformer (--dense-updates)
+          </label>
+          <label style="flex-direction:row; align-items:center; gap:8px;">
+            <input type="checkbox" name="factorize" style="width:auto;">
+            Feature-Faktorisierung (--factorize): seltene Features teilen Gewichte pro (Figur, Feld)
+          </label>
+          <label>Held-out Positionen (--holdout, 0 = aus) <input type="number" name="holdout" value="100000"></label>
+          <p class="hint">Das beste Netz laut Held-out wird schon während des Trainings unter dem Namen unten
+          gespeichert (nicht das letzte). Bei 0 wird nur am Ende gespeichert. Ein vorhandener Name wird abgelehnt.</p>
+          <p class="hint">Fine-Tune: startet vom gewählten Netz mit kleiner LR (z.B. 1e-5) und speichert ein
+          NEUES Netz unter dem Namen unten - das Ausgangsnetz bleibt unverändert (ein bereits
+          vorhandener Name wird abgelehnt). Dense Adam: exakter Adam-Schritt auch für gerade nicht
+          aktive Features (langsamer, nur für den Feinschliff mit kleiner LR).</p>
           <p class="hint">Nur Stellungen mit dieser Figurenanzahl (beide Könige mitgezählt) werden
           zum Trainieren benutzt - für ein auf eine Spielphase spezialisiertes Bucket-Netz. Beide auf
           2/32 lassen für kein Filtern.</p>

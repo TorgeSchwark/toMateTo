@@ -14,9 +14,8 @@
 //
 // Colors alternate by game index so results aren't biased by White's first-
 // move advantage. Draw adjudication: checkmate/stalemate (real), the
-// 50-move rule (real), or --max-plies reached (heuristic cutoff, not real
-// threefold repetition - see this file's header comment in the README
-// section this gets documented under for the tradeoff).
+// 50-move rule (real), threefold repetition (real), or --max-plies reached
+// (heuristic cutoff).
 
 #include <algorithm>
 #include <atomic>
@@ -37,6 +36,11 @@
 #include "toMateTo_engine/table_generation/magic_king_tables.h"
 #include "toMateTo_engine/table_generation/TT.h"
 #include "toMateTo_engine/toMateTo/toMateTo_nnue.h"
+#include "toMateTo_engine/toMateTo/tablebase.h"
+
+#ifndef TABLEBASE_DIR_PATH
+#define TABLEBASE_DIR_PATH ""
+#endif
 
 #include "../training/uci_engine.hpp"
 #include "../training/progress_bar.hpp"
@@ -153,6 +157,8 @@ GameResult play_one_game(const std::vector<NnueBucket>* buckets, UciEngine& sf, 
     chess_board board = fresh_start_position();
     const double te_time_limit = movetime_ms / 1000.0;
     GameResult result;
+    // positions since the last capture or pawn move: only these can come back
+    std::vector<uint64_t> history;
 
     for (int ply = 0; ply < max_plies; ++ply) {
         MoveStacks ms;
@@ -167,6 +173,11 @@ GameResult play_one_game(const std::vector<NnueBucket>* buckets, UciEngine& sf, 
             return result;
         }
         if (board.halve_move_counter >= 100) { result.outcome = Outcome::Draw; return result; } // 50-move rule
+        const uint64_t key = calculate_hash(&board);
+        if (std::count(history.begin(), history.end(), key) >= 2) {
+            result.outcome = Outcome::Draw; // threefold repetition
+            return result;
+        }
 
         const bool test_engine_to_move = (board.whites_turn == test_engine_is_white);
         const std::string fen = board_to_fen(board);
@@ -174,6 +185,7 @@ GameResult play_one_game(const std::vector<NnueBucket>* buckets, UciEngine& sf, 
         Move move;
         if (test_engine_to_move) {
             record_position_for_dataset(dataset_sink, sf, board, fen);
+            nnue_search_set_game_history(history); // so the search sees repetitions of game positions
             const std::string uci = alpha_beta_tt_toMateTo(fen, te_time_limit);
             if (uci.empty()) { result.outcome = Outcome::Draw; return result; } // shouldn't happen, defensive
             move = parse_uci_move(&board, uci);
@@ -186,6 +198,8 @@ GameResult play_one_game(const std::vector<NnueBucket>* buckets, UciEngine& sf, 
 
         StateInfo st;
         make_move(&board, move, st);
+        if (board.halve_move_counter == 0) history.clear(); // capture or pawn move: nothing before can return
+        else history.push_back(key);
     }
     result.outcome = Outcome::Draw; // --max-plies reached
     return result;
@@ -202,6 +216,7 @@ struct Args {
     int max_plies = 200;
     std::string save_dataset;   // empty = don't collect training data from these games
     int dataset_depth = 12;     // Stockfish analysis depth for the saved positions' labels
+    std::string tablebase_dir = TABLEBASE_DIR_PATH; // empty = tablebase probing disabled
 };
 
 void print_usage(const char* prog) {
@@ -225,7 +240,10 @@ void print_usage(const char* prog) {
                   "                  strong opponent, for --mode only_train afterwards\n"
                   "  --dataset-depth Stockfish analysis depth used for --save-dataset's labels\n"
                   "                  (separate from --movetime-ms, which is deliberately shallow/\n"
-                  "                  fast for playable game speed); default 12\n",
+                  "                  fast for playable game speed); default 12\n"
+                  "  --tablebase-dir directory of Syzygy .rtbw/.rtbz files (root-only probing - see\n"
+                  "                  tablebase.h); default is the tablebases/3-4-5/ directory this\n"
+                  "                  binary was built with (empty string disables probing entirely)\n",
                   prog, prog, prog);
 }
 
@@ -247,6 +265,7 @@ Args parse_args(int argc, char** argv) {
         else if (arg == "--stockfish") a.stockfish_path = next();
         else if (arg == "--save-dataset") a.save_dataset = next();
         else if (arg == "--dataset-depth") a.dataset_depth = std::stoi(next());
+        else if (arg == "--tablebase-dir") a.tablebase_dir = next();
         else if (arg == "--help" || arg == "-h") { print_usage(argv[0]); std::exit(0); }
         else { std::fprintf(stderr, "Unknown argument: %s\n", arg.c_str()); print_usage(argv[0]); std::exit(1); }
     }
@@ -292,6 +311,16 @@ int main(int argc, char** argv) {
 
     init_engine_tables();
     init_zobrist();
+
+    if (!args.tablebase_dir.empty()) {
+        if (!tablebase_init(args.tablebase_dir) || tablebase_largest() == 0) {
+            std::fprintf(stderr, "warning: no tablebase files found at %s - continuing without tablebase probing\n",
+                         args.tablebase_dir.c_str());
+        } else {
+            std::printf("tablebases loaded from %s (up to %u pieces)\n", args.tablebase_dir.c_str(),
+                        tablebase_largest());
+        }
+    }
 
     // Every loaded net (one for single-net mode, several for --net-buckets)
     // lives in net_storage for main()'s whole lifetime - `buckets`'

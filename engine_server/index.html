@@ -181,6 +181,28 @@ body.shake #board{animation:shake .6s ease-in-out}
 .piece.mated{transform-origin:50% 92%;animation:topple .8s ease-in .25s forwards}
 @keyframes topple{to{transform:rotate(82deg) translateY(6%)}}
 
+/* ---------- Spitzname-Abfrage ---------- */
+#nickBox{
+  position:fixed;inset:0;display:none;align-items:center;justify-content:center;
+  background:rgba(0,0,0,.6);z-index:100;padding:16px;
+}
+#nickBox.open{display:flex}
+#nickBox .card{
+  background:var(--paper);color:var(--leaf-deep);border-radius:14px;
+  padding:26px 28px;max-width:360px;width:100%;box-shadow:0 12px 40px rgba(0,0,0,.5);
+  text-align:center;
+}
+#nickBox h2{margin:0 0 10px;font-size:1.5rem}
+#nickBox p{margin:0 0 16px;color:#4a5a44;font-size:.95rem}
+#nickBox input{
+  width:100%;font:inherit;font-size:1.05rem;padding:10px 12px;border-radius:8px;
+  border:1px solid rgba(0,0,0,.25);margin-bottom:14px;box-sizing:border-box;
+}
+#nickBox button{
+  width:100%;font:inherit;font-weight:700;padding:12px;border-radius:8px;cursor:pointer;
+  border:0;background:var(--tomato);color:#fff;
+}
+
 @media (prefers-reduced-motion:reduce){
   #finale .banner,#finale .fx,#finale .drip,body.shake #board,.piece.mated{animation:none}
   #finale.lose .fx{opacity:.6}
@@ -190,6 +212,16 @@ body.shake #board{animation:shake .6s ease-in-out}
 </style>
 </head>
 <body>
+<div id="nickBox" role="dialog" aria-label="Spitzname wählen" aria-modal="true">
+  <div class="card">
+    <h2>Wie heißt du?</h2>
+    <p>Dein Spitzname wird bei deinen Partien gegen ToMateTo gespeichert.</p>
+    <form id="nickForm">
+      <input id="nickInput" type="text" maxlength="24" autocomplete="off" placeholder="Spitzname" required>
+      <button type="submit">Los geht's</button>
+    </form>
+  </div>
+</div>
 <main>
   <div class="board-wrap">
     <div id="board" role="grid" aria-label="Schachbrett"></div>
@@ -254,7 +286,8 @@ const game = {
   busy: false,
   over: false,
   selected: null,
-  gen: 0            // erhöht sich bei jeder neuen Partie, um alte Antworten zu verwerfen
+  gen: 0,           // erhöht sich bei jeder neuen Partie, um alte Antworten zu verwerfen
+  nickname: ''
 };
 
 const cur = () => game.history[game.history.length - 1];
@@ -293,20 +326,37 @@ function outcome(){
   if (info.status === 'checkmate'){
     const whiteMated = info.turn === 'w';
     const playerWon = (game.player === 'w') !== whiteMated;
-    return { over:true, mate:true, won:playerWon,
+    return { over:true, mate:true, won:playerWon, reason:'checkmate',
              text: playerWon ? 'Schachmatt – du hast gewonnen!' : 'Schachmatt – ToMateTo gewinnt.' };
   }
-  if (info.status === 'stalemate') return { over:true, text:'Patt – Unentschieden.' };
+  if (info.status === 'stalemate') return { over:true, reason:'stalemate', text:'Patt – Unentschieden.' };
 
   const parts = fen.split(' ');
-  if (+parts[4] >= 100) return { over:true, text:'Remis nach der 50-Züge-Regel.' };
+  if (+parts[4] >= 100) return { over:true, reason:'50move', text:'Remis nach der 50-Züge-Regel.' };
 
   const key = parts.slice(0, 4).join(' ');
   const count = game.history.filter(h => h.fen.split(' ').slice(0, 4).join(' ') === key).length;
-  if (count >= 3) return { over:true, text:'Remis durch dreifache Stellungswiederholung.' };
+  if (count >= 3) return { over:true, reason:'repetition', text:'Remis durch dreifache Stellungswiederholung.' };
 
-  if (insufficient(parseFen(fen))) return { over:true, text:'Remis – zu wenig Material.' };
+  if (insufficient(parseFen(fen))) return { over:true, reason:'insufficient', text:'Remis – zu wenig Material.' };
   return { over:false };
+}
+
+/* ---------------- Spiel-Log ---------------- */
+function logGame(out){
+  const result = out.mate ? (out.won ? 'win' : 'loss') : 'draw';
+  const moves = game.history.slice(1).map(h => h.last).join(';'); // nicht ',': das waere im CSV-Feld nicht von der Spaltentrennung zu unterscheiden
+  const params = new URLSearchParams({
+    nickname: game.nickname || '?',
+    player_color: game.player,
+    result,
+    reason: out.reason || '',
+    moves,
+    fen: cur().fen,
+  });
+  // Fire-and-forget: ein fehlgeschlagenes Log darf die eigentliche Partie
+  // (die der Spieler gerade zu Ende gespielt hat) nicht stoeren.
+  fetch('/api/log_game?' + params.toString()).catch(() => {});
 }
 
 /* ---------------- Rendering ---------------- */
@@ -462,6 +512,7 @@ async function afterMove(){
   if (out.over){
     game.over = true; game.busy = false;
     setStatus(out.text, 'over'); render();
+    logGame(out);
     if (out.mate) finale(out.won);
     return;
   }
@@ -489,6 +540,7 @@ async function engineMove(){
     if (out.over){
       game.over = true;
       setStatus(out.text, 'over');
+      logGame(out);
     }else{
       setStatus((res.check ? 'Schach! ' : '') + 'ToMateTo spielte ' + res.move + '. Du bist am Zug.');
     }
@@ -662,7 +714,24 @@ document.addEventListener('keydown', e => {
   if (e.key === 'Escape'){ $('promo').classList.remove('open'); game.selected = null; render(); }
 });
 
-newGame();
+/* ---------------- Spitzname-Abfrage ---------------- */
+(function askNickname(){
+  const box = $('nickBox');
+  const input = $('nickInput');
+  input.value = localStorage.getItem('toMateToNickname') || '';
+  box.classList.add('open');
+  setTimeout(() => input.focus(), 0);
+
+  $('nickForm').addEventListener('submit', e => {
+    e.preventDefault();
+    const name = input.value.trim();
+    if (!name) return;
+    game.nickname = name;
+    localStorage.setItem('toMateToNickname', name);
+    box.classList.remove('open');
+    newGame();
+  });
+})();
 </script>
 </body>
 </html>
