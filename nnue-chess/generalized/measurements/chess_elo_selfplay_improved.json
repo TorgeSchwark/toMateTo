@@ -1,0 +1,410 @@
+{
+ "net": "/home/MyProjects/toMateTo/nnue-chess/generalized/measurements/nets/chess_best.gnn",
+ "policy": "/home/MyProjects/toMateTo/nnue-chess/generalized/measurements/nets/chess_best.pol",
+ "binary": "/mnt/c/Users/torge/AppData/Local/Temp/claude/c2098158815ab7bc/d7b8cd4f-7adc-4bb6-b768-1e4e00dc7f6d/scratchpad/bin/play_best",
+ "movetime_ms": 500,
+ "estimate": 2444,
+ "margin": 109,
+ "games": 48,
+ "scores": {
+  "2200": [
+   13.5,
+   16
+  ],
+  "2400": [
+   7.5,
+   16
+  ],
+  "2600": [
+   5.5,
+   16
+  ]
+ },
+ "minutes": 13.2,
+ "results": [
+  {
+   "elo": 2200,
+   "score": 1.0,
+   "reason": "checkmate",
+   "plies": 65,
+   "white": true,
+   "opening": "e2e4 c7c5"
+  },
+  {
+   "elo": 2200,
+   "score": 1.0,
+   "reason": "checkmate",
+   "plies": 68,
+   "white": false,
+   "opening": "e2e4 e7e5"
+  },
+  {
+   "elo": 2200,
+   "score": 1.0,
+   "reason": "checkmate",
+   "plies": 127,
+   "white": true,
+   "opening": "e2e4 e7e5"
+  },
+  {
+   "elo": 2200,
+   "score": 1.0,
+   "reason": "checkmate",
+   "plies": 79,
+   "white": true,
+   "opening": "e2e4 e7e6"
+  },
+  {
+   "elo": 2200,
+   "score": 1.0,
+   "reason": "checkmate",
+   "plies": 114,
+   "white": false,
+   "opening": "e2e4 e7e6"
+  },
+  {
+   "elo": 2200,
+   "score": 1.0,
+   "reason": "checkmate",
+   "plies": 69,
+   "white": true,
+   "opening": "e2e4 c7c6"
+  },
+  {
+   "elo": 2200,
+   "score": 1.0,
+   "reason": "checkmate",
+   "plies": 104,
+   "white": false,
+   "opening": "e2e4 c7c6"
+  },
+  {
+   "elo": 2200,
+   "score": 0.0,
+   "reason": "checkmate",
+   "plies": 287,
+   "white": false,
+   "opening": "e2e4 c7c5"
+  },
+  {
+   "elo": 2200,
+   "score": 1.0,
+   "reason": "checkmate",
+   "plies": 93,
+   "white": true,
+   "opening": "d2d4 d7d5"
+  },
+  {
+   "elo": 2200,
+   "score": 1.0,
+   "reason": "checkmate",
+   "plies": 96,
+   "white": false,
+   "opening": "d2d4 d7d5"
+  },
+  {
+   "elo": 2200,
+   "score": 0.0,
+   "reason": "checkmate",
+   "plies": 61,
+   "white": false,
+   "opening": "d2d4 g8f6"
+  },
+  {
+   "elo": 2200,
+   "score": 1.0,
+   "reason": "checkmate",
+   "plies": 71,
+   "white": true,
+   "opening": "c2c4 e7e5"
+  },
+  {
+   "elo": 2200,
+   "score": 1.0,
+   "reason": "checkmate",
+   "plies": 71,
+   "white": true,
+   "opening": "g1f3 d7d5"
+  },
+  {
+   "elo": 2200,
+   "score": 1.0,
+   "reason": "checkmate",
+   "plies": 110,
+   "white": false,
+   "opening": "g1f3 d7d5"
+  },
+  {
+   "elo": 2200,
+   "score": 1.0,
+   "reason": "checkmate",
+   "plies": 172,
+   "white": false,
+   "opening": "c2c4 e7e5"
+  },
+  {
+   "elo": 2400,
+   "score": 0.0,
+   "reason": "checkmate",
+   "plies": 122,
+   "white": true,
+   "opening": "e2e4 e7e5"
+  },
+  {
+   "elo": 2400,
+   "score": 1.0,
+   "reason": "checkmate",
+   "plies": 60,
+   "white": false,
+   "opening": "e2e4 e7e5"
+  },
+  {
+   "elo": 2400,
+   "score": 1.0,
+   "reason": "checkmate",
+   "plies": 53,
+   "white": true,
+   "opening": "e2e4 c7c5"
+  },
+  {
+   "elo": 2200,
+   "score": 0.5,
+   "reason": "bare or too long",
+   "plies": 271,
+   "white": true,
+   "opening": "d2d4 g8f6"
+  },
+  {
+   "elo": 2400,
+   "score": 0.0,
+   "reason": "checkmate",
+   "plies": 64,
+   "white": true,
+   "opening": "e2e4 e7e6"
+  },
+  {
+   "elo": 2400,
+   "score": 0.5,
+   "reason": "repetition",
+   "plies": 59,
+   "white": false,
+   "opening": "e2e4 e7e6"
+  },
+  {
+   "elo": 2400,
+   "score": 0.5,
+   "reason": "repetition",
+   "plies": 87,
+   "white": true,
+   "opening": "e2e4 c7c6"
+  },
+  {
+   "elo": 2400,
+   "score": 0.0,
+   "reason": "checkmate",
+   "plies": 219,
+   "white": false,
+   "opening": "e2e4 c7c5"
+  },
+  {
+   "elo": 2400,
+   "score": 1.0,
+   "reason": "checkmate",
+   "plies": 153,
+   "white": true,
+   "opening": "d2d4 d7d5"
+  },
+  {
+   "elo": 2400,
+   "score": 0.5,
+   "reason": "repetition",
+   "plies": 42,
+   "white": false,
+   "opening": "d2d4 g8f6"
+  },
+  {
+   "elo": 2400,
+   "score": 0.0,
+   "reason": "checkmate",
+   "plies": 235,
+   "white": false,
+   "opening": "e2e4 c7c6"
+  },
+  {
+   "elo": 2400,
+   "score": 0.0,
+   "reason": "checkmate",
+   "plies": 173,
+   "white": false,
+   "opening": "d2d4 d7d5"
+  },
+  {
+   "elo": 2400,
+   "score": 1.0,
+   "reason": "checkmate",
+   "plies": 81,
+   "white": true,
+   "opening": "c2c4 e7e5"
+  },
+  {
+   "elo": 2400,
+   "score": 0.0,
+   "reason": "checkmate",
+   "plies": 148,
+   "white": true,
+   "opening": "d2d4 g8f6"
+  },
+  {
+   "elo": 2400,
+   "score": 1.0,
+   "reason": "checkmate",
+   "plies": 73,
+   "white": true,
+   "opening": "g1f3 d7d5"
+  },
+  {
+   "elo": 2600,
+   "score": 0.0,
+   "reason": "checkmate",
+   "plies": 39,
+   "white": false,
+   "opening": "e2e4 e7e5"
+  },
+  {
+   "elo": 2600,
+   "score": 1.0,
+   "reason": "checkmate",
+   "plies": 87,
+   "white": true,
+   "opening": "e2e4 e7e5"
+  },
+  {
+   "elo": 2400,
+   "score": 1.0,
+   "reason": "checkmate",
+   "plies": 104,
+   "white": false,
+   "opening": "g1f3 d7d5"
+  },
+  {
+   "elo": 2400,
+   "score": 0.0,
+   "reason": "checkmate",
+   "plies": 183,
+   "white": false,
+   "opening": "c2c4 e7e5"
+  },
+  {
+   "elo": 2600,
+   "score": 0.0,
+   "reason": "checkmate",
+   "plies": 51,
+   "white": false,
+   "opening": "e2e4 c7c5"
+  },
+  {
+   "elo": 2600,
+   "score": 0.5,
+   "reason": "repetition",
+   "plies": 48,
+   "white": false,
+   "opening": "e2e4 e7e6"
+  },
+  {
+   "elo": 2600,
+   "score": 1.0,
+   "reason": "checkmate",
+   "plies": 75,
+   "white": true,
+   "opening": "e2e4 c7c6"
+  },
+  {
+   "elo": 2600,
+   "score": 0.0,
+   "reason": "checkmate",
+   "plies": 154,
+   "white": true,
+   "opening": "e2e4 c7c5"
+  },
+  {
+   "elo": 2600,
+   "score": 0.0,
+   "reason": "checkmate",
+   "plies": 148,
+   "white": true,
+   "opening": "e2e4 e7e6"
+  },
+  {
+   "elo": 2600,
+   "score": 1.0,
+   "reason": "checkmate",
+   "plies": 84,
+   "white": false,
+   "opening": "e2e4 c7c6"
+  },
+  {
+   "elo": 2600,
+   "score": 0.0,
+   "reason": "checkmate",
+   "plies": 76,
+   "white": true,
+   "opening": "d2d4 d7d5"
+  },
+  {
+   "elo": 2600,
+   "score": 0.0,
+   "reason": "checkmate",
+   "plies": 60,
+   "white": true,
+   "opening": "d2d4 g8f6"
+  },
+  {
+   "elo": 2600,
+   "score": 1.0,
+   "reason": "checkmate",
+   "plies": 119,
+   "white": true,
+   "opening": "c2c4 e7e5"
+  },
+  {
+   "elo": 2600,
+   "score": 0.0,
+   "reason": "checkmate",
+   "plies": 165,
+   "white": false,
+   "opening": "d2d4 g8f6"
+  },
+  {
+   "elo": 2600,
+   "score": 0.0,
+   "reason": "checkmate",
+   "plies": 58,
+   "white": true,
+   "opening": "g1f3 d7d5"
+  },
+  {
+   "elo": 2600,
+   "score": 0.0,
+   "reason": "checkmate",
+   "plies": 273,
+   "white": false,
+   "opening": "d2d4 d7d5"
+  },
+  {
+   "elo": 2600,
+   "score": 1.0,
+   "reason": "checkmate",
+   "plies": 258,
+   "white": false,
+   "opening": "c2c4 e7e5"
+  },
+  {
+   "elo": 2600,
+   "score": 0.0,
+   "reason": "checkmate",
+   "plies": 269,
+   "white": false,
+   "opening": "g1f3 d7d5"
+  }
+ ]
+}

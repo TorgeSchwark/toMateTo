@@ -1,0 +1,8 @@
+# 29.11. 14:27 hand eval, 12000 nodes, random variants
+14:31 qtt: RESULT (for the first net): 600 games, +101 =401 -98, score 50.2 % , Elo +2 (95% between -14 and +18)
+14:35 corr: RESULT (for the first net): 600 games, +132 =380 -88, score 53.7 % , Elo +26 (95% between +9 and +42)
+14:40 asp: RESULT (for the first net): 600 games, +121 =398 -81, score 53.3 % , Elo +23 (95% between +7 and +39)
+14:44 iir: RESULT (for the first net): 600 games, +111 =388 -101, score 50.8 % , Elo +6 (95% between -11 and +22)
+14:48 improving: RESULT (for the first net): 600 games, +101 =396 -103, score 49.8 % , Elo -1 (95% between -17 and +15)
+14:54 standard,corr,asp,iir, rules eval, random variants: RESULT (for the first net): 600 games, +146 =368 -86, score 55.0 % , Elo +35 (95% between +18 and +52)
+15:07 standard,corr,asp,iir, self-play net, standard chess: RESULT (for the first net): 600 games, +326 =129 -145, score 65.1 % , Elo +108 (95% between +83 and +134)

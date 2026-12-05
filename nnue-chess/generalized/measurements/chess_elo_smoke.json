@@ -1,0 +1,48 @@
+{
+ "net": "hand",
+ "movetime_ms": 300,
+ "estimate": 1791,
+ "margin": 393,
+ "games": 4,
+ "scores": {
+  "1600": [
+   3.0,
+   4
+  ]
+ },
+ "minutes": 0.8,
+ "results": [
+  {
+   "elo": 1600,
+   "score": 1.0,
+   "reason": "checkmate",
+   "plies": 27,
+   "white": true,
+   "opening": "e2e4 c7c5"
+  },
+  {
+   "elo": 1600,
+   "score": 1.0,
+   "reason": "checkmate",
+   "plies": 68,
+   "white": false,
+   "opening": "e2e4 e7e5"
+  },
+  {
+   "elo": 1600,
+   "score": 1.0,
+   "reason": "checkmate",
+   "plies": 136,
+   "white": false,
+   "opening": "e2e4 c7c5"
+  },
+  {
+   "elo": 1600,
+   "score": 0.0,
+   "reason": "checkmate",
+   "plies": 148,
+   "white": true,
+   "opening": "e2e4 e7e5"
+  }
+ ]
+}

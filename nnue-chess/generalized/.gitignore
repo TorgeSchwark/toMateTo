@@ -1,0 +1,5 @@
+# gebaute Programme, Trainingsdaten und Laeufe - nicht ins Repo
+build/
+data/
+runs/
+transfer/

@@ -1,0 +1,5 @@
+15:19 l0.5_lr3e-4_e6 vs round_002: RESULT (for the first net): 400 games, +219 =68 -113, score 63.2 % , Elo +94 (95% between +63 and +127)
+15:23 l0.75_lr3e-4_e8 vs round_002: RESULT (for the first net): 400 games, +225 =81 -94, score 66.4 % , Elo +118 (95% between +87 and +151)
+15:26 l0.9_lr3e-4_e8 vs round_002: RESULT (for the first net): 400 games, +232 =69 -99, score 66.6 % , Elo +120 (95% between +89 and +154)
+15:29 l1.0_lr3e-4_e8 vs round_002: RESULT (for the first net): 400 games, +228 =72 -100, score 66.0 % , Elo +115 (95% between +84 and +148)
+15:34 l0.9_lr1e-3_e16 vs round_002: RESULT (for the first net): 400 games, +233 =70 -97, score 67.0 % , Elo +123 (95% between +92 and +157)
