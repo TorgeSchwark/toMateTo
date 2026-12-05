@@ -1,7 +1,8 @@
 # toMateTo (to Check Mate Torge)
+Play chess variants and the engines at [tomateto.win](https://tomateto.win). Want to help? See [CONTRIBUTING.md](CONTRIBUTING.md).
 
 # Runing the engine
-to run the engine Simply run make once. It will take a while for the first time running it, since the magic tables and lookup tables are created. 
+Build it with `cmake -S . -B build && cmake --build build -j` (needs SFML 2.5 for the GUI). It will take a while for the first time running it, since the magic tables and lookup tables are created. 
 
 # Code documentation
 ## Move generation 

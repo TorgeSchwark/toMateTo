@@ -20,3 +20,12 @@ nnue-chess/nul
 video_short/
 nnue-chess/investigation/
 nnue-chess/story_covers/
+
+# von CMake im Wurzelordner erzeugt
+/CMakeCache.txt
+/CMakeFiles/
+/Makefile
+/cmake_install.cmake
+/gmon.out
+/toMateTo
+/build-tsan/
