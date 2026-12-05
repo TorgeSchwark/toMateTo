@@ -1,0 +1,11 @@
+# im Repo immer LF (sonst laufen Skripte unter Linux nicht)
+* text=auto eol=lf
+*.bin binary
+*.nnue binary
+*.gnn binary
+*.pol binary
+*.png binary
+*.jpg binary
+*.ico binary
+*.mp3 binary
+*.wav binary

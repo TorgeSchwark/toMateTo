@@ -5,3 +5,18 @@ nnue-chess/gui/logs/
 *.dataset
 *.csv
 *.nnue
+nnue-chess/tablebases/
+website/runtime/
+__pycache__/
+.venv/
+website/tests/.venv/
+.pytest_cache/
+
+# Protokolle, Messreste und lokale Arbeitsordner
+*.log
+*.out
+*.threads
+nnue-chess/nul
+video_short/
+nnue-chess/investigation/
+nnue-chess/story_covers/
