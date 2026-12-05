@@ -1,0 +1,835 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<link rel="icon" href="/favicon.ico?v=2" sizes="32x32">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ToMateTo – Admin</title>
+<link rel="stylesheet" href="/static/common.css">
+<style>
+section{margin-bottom:28px}
+.win{color:#3ecf8e}.loss{color:#ef5b5b}.draw{color:#e8b339}
+.tag{font-size:.75rem;border-radius:999px;padding:2px 9px;border:1px solid var(--line);white-space:nowrap}
+.tag.active{background:#3ecf8e;color:#08241a;border-color:#3ecf8e;font-weight:700}
+.tag.bad{background:var(--tomato);border-color:var(--tomato);color:#fff}
+.rights label{display:block;white-space:nowrap;cursor:pointer}
+details{max-width:340px}summary{cursor:pointer;color:#8cb4ff}
+.tiles{display:grid;grid-template-columns:repeat(auto-fill,minmax(170px,1fr));gap:10px;margin-bottom:8px}
+.tile{border:1px solid var(--line);border-radius:10px;padding:10px 12px}
+.tile b{display:block;font-size:1.6rem;line-height:1.2}
+.tile span{color:var(--muted);font-size:.85rem}
+.tile small{display:block;color:var(--muted)}
+.settings{display:grid;grid-template-columns:minmax(0,1fr) 7em;gap:8px 14px;align-items:center;max-width:520px;margin:12px 0}
+.settings input{width:100%}
+textarea{width:100%;font:.95rem/1.5 system-ui,sans-serif;padding:8px 10px;border-radius:8px;resize:vertical}
+.warn{color:#ffb4b4;font-weight:700}
+.check{display:flex;gap:9px;align-items:center;padding:4px 0}
+.btnrow{display:flex;flex-wrap:wrap;gap:6px}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header class="top">
+    <h1>To<span class="t">Mate</span>To Admin</h1>
+    <nav>
+      <a href="/">Startseite</a>
+      <a href="/play">Spielauswahl</a>
+      <a href="/admin/stats">Ausführliche Statistik</a>
+    </nav>
+  </header>
+  <div class="error" id="error" role="alert"></div>
+
+  <section class="panel" id="statsPanel">
+    <h2>Nutzung</h2>
+    <div class="tiles" id="tiles"></div>
+    <p class="hint" id="statsSince"></p>
+    <h3>Partien</h3>
+    <div class="scroll-x"><table>
+      <thead><tr><th></th><th>Begonnen</th><th>Laufend</th><th>Spieler gewinnt</th><th>Spieler verliert</th><th>Remis</th><th>Abgebrochen</th></tr></thead>
+      <tbody id="statsGames"></tbody>
+    </table></div>
+    <p class="hint" id="statsMatches"></p>
+    <h3>Letzte 14 Tage</h3>
+    <div class="scroll-x scroll-list short"><table>
+      <thead><tr><th>Tag</th><th>Besuche</th><th>Zeit auf der Seite</th><th>Neue Konten</th><th>Neue Spiele</th><th>Partien begonnen</th></tr></thead>
+      <tbody id="statsDays"></tbody>
+    </table></div>
+    <h3>Meistgespielte Custom Games</h3>
+    <div class="scroll-x scroll-list short"><table>
+      <thead><tr><th>Spiel</th><th>Gegen den Computer</th><th>Gegeneinander</th></tr></thead>
+      <tbody id="statsPopular"></tbody>
+    </table></div>
+  </section>
+
+  <section class="panel">
+    <h2>Zustand des Rechners</h2>
+    <div class="tiles" id="systemTiles"></div>
+    <p class="warn" id="systemWarning" role="status"></p>
+    <p class="hint" id="adminTries"></p>
+    <h3>Lastregler</h3>
+    <p class="hint" id="loadState"></p>
+    <ul class="hint" id="loadEvents"></ul>
+    <h3>Version der Website</h3>
+    <p class="hint" id="versionText"></p>
+    <button class="btn small" type="button" id="rollback" disabled>Zurück zur vorigen Version</button>
+    <p class="hint" id="rollbackState" role="status"></p>
+  </section>
+
+  <section class="panel">
+    <h2>Betrieb</h2>
+    <label class="check"><input type="checkbox" data-switch="auto_limits"> <span>Grenzen automatisch an Besucher und Temperatur anpassen (die Zahlen unten sind dann Ausgangs- bzw. Höchstwerte)</span></label>
+    <label class="check"><input type="checkbox" data-switch="registration_open"> <span>Neue Konten erlauben</span></label>
+    <label class="check"><input type="checkbox" data-switch="pondering"> <span>Vorausrechnen, während ein Mensch überlegt</span></label>
+    <label class="check"><input type="checkbox" data-switch="idle_training"> <span>Training im Leerlauf (Custom Games)<b class="hint" id="trainingLocked" hidden> – auf diesem Rechner gesperrt</b></span></label>
+    <p class="hint">Mit Vorausrechnen oder Training rechnet der Pi oft unter Volllast. Dafür braucht er einen aktiven Kühler
+      und ein kräftiges Netzteil.</p>
+    <form id="limitsForm">
+      <div class="settings">
+        <label for="max_engine_games">Gleichzeitige Partien gegen Engine und Computer (1–12)</label>
+        <input type="number" id="max_engine_games" min="1" max="12" required>
+        <label for="max_matches">Gleichzeitige Partien zwischen Spielern (1–500). <span id="liveMatches"></span></label>
+        <input type="number" id="max_matches" min="1" max="500" required>
+        <label for="engine_idle_minutes">Diese Partien verfallen nach so vielen Minuten ohne Zug (1–120)</label>
+        <input type="number" id="engine_idle_minutes" min="1" max="120" required>
+        <label for="claim_hours">Gegen Menschen: Sieg beanspruchen nach so vielen Stunden ohne Zug (1–720)</label>
+        <input type="number" id="claim_hours" min="1" max="720" required>
+      </div>
+      <button class="btn primary" type="submit">Grenzen speichern</button>
+    </form>
+    <h3>Hinweis auf allen Seiten</h3>
+    <p class="hint">Zum Beispiel für Wartungsarbeiten. Leer speichern blendet ihn aus.</p>
+    <form id="noticeForm">
+      <textarea id="notice" rows="2" maxlength="300"></textarea>
+      <button class="btn primary" type="submit">Hinweis speichern</button>
+    </form>
+    <p class="hint" id="operationState" role="status"></p>
+  </section>
+
+  <section class="panel">
+    <h2>Feedback <span id="feedbackCount"></span></h2>
+    <p class="hint">Nachrichten aus dem Knopf „Feedback“ unten auf jeder Seite. Anonym: nur Art, Text und die Seite.</p>
+    <div id="feedbackList"></div>
+  </section>
+
+  <section class="panel">
+    <h2>Info-Seite</h2>
+    <p class="hint">Der persönliche Text und das Bild auf <a href="/about" style="color:inherit">Über das Projekt</a>.
+      Eine Leerzeile beginnt einen neuen Absatz. Leer speichern bringt den Standardtext zurück.</p>
+    <form id="aboutForm">
+      <textarea id="aboutText" rows="12" maxlength="12000"></textarea>
+      <button class="btn primary" type="submit">Text speichern</button>
+    </form>
+    <h3>Bild</h3>
+    <div class="row">
+      <img id="aboutPhoto" alt="" style="max-width:120px;max-height:120px;border-radius:10px" hidden>
+      <input type="file" id="aboutFile" accept="image/jpeg,image/png,image/webp">
+      <button class="btn small" type="button" id="aboutRemove" hidden>Bild entfernen</button>
+    </div>
+    <p class="hint">Das Bild wird vor dem Hochladen auf höchstens 720 Pixel verkleinert (JPEG, unter 180 KB).</p>
+    <p class="hint" id="aboutState" role="status"></p>
+  </section>
+
+  <section class="panel">
+    <h2>Impressum und Datenschutz</h2>
+    <p class="warn" id="legalMissing"></p>
+    <p class="hint">Reiner Text, Zeilenumbrüche bleiben. Die Vorlagen sind nur ein Entwurf nach dem, was diese Seite
+      wirklich speichert. Bitte prüfe sie selbst und fülle alles in eckigen Klammern aus. Eine Rechtsberatung sind sie nicht.</p>
+    <form id="legalForm">
+      <h3><a href="/impressum" style="color:inherit">Impressum</a></h3>
+      <textarea id="impressum" rows="9" maxlength="4000"></textarea>
+      <button class="btn small" type="button" data-template="impressum">Vorlage einfügen</button>
+      <h3><a href="/datenschutz" style="color:inherit">Datenschutz</a></h3>
+      <textarea id="privacy" rows="16" maxlength="30000"></textarea>
+      <div class="btnrow">
+        <button class="btn small" type="button" data-template="privacy">Vorlage einfügen</button>
+        <button class="btn primary" type="submit">Texte speichern</button>
+      </div>
+    </form>
+    <p class="hint" id="legalState" role="status"></p>
+  </section>
+
+  <section class="panel">
+    <h2>Sicherungen</h2>
+    <p class="hint" id="backupHint">Jeden Tag entsteht automatisch eine Sicherung der Datenbank. Sie liegt auf derselben
+      Speicherkarte: Lade ab und zu eine herunter. Die Datei enthält alle Kontodaten (Passwort-Hashes, keine E-Mail-Adressen) – bitte
+      sicher aufbewahren.</p>
+    <button class="btn small" type="button" id="backupNow">Jetzt sichern</button>
+    <p class="hint" id="backupState" role="status"></p>
+    <div class="scroll-x scroll-list short"><table>
+      <thead><tr><th>Zeit</th><th>Art</th><th>Größe</th><th></th></tr></thead>
+      <tbody id="backups"></tbody>
+    </table></div>
+  </section>
+
+  <section class="panel">
+    <h2>Levy-Modus</h2>
+    <label class="row"><input type="checkbox" id="levy"> <span>Levy-Modus als dritte Sprache anbieten (Fan-Spaß mit Meme-Sprüchen und Vorlese-Stimme)</span></label>
+    <p class="hint">Standard ist <b>aus</b>: Dann gibt es ihn nirgends, auch nicht über <code>?lang=levy</code>.
+      Eingeschaltet wirkt er ab dem nächsten Laden einer Seite.</p>
+    <p class="hint" id="levyState" role="status"></p>
+  </section>
+
+  <section class="panel">
+    <h2>Spendenknopf „Buy me a coffee“</h2>
+    <p class="hint">Dein PayPal.me-Name (oder ein https-Link zu paypal.me bzw. paypal.com, z. B. ein Spenden-Button-Link).
+      Solange nichts eingetragen ist, gibt es keinen Knopf. Leer speichern entfernt ihn.</p>
+    <form class="row" id="donateForm">
+      <input type="text" id="donate" maxlength="300" placeholder="PayPal.me-Name oder Link" style="flex:1 1 280px">
+      <button class="btn primary" type="submit">Speichern</button>
+    </form>
+    <p class="hint" id="donateState" role="status"></p>
+  </section>
+
+  <section class="panel">
+    <h2>Konten</h2>
+    <p class="hint">„Neues Passwort“ erzeugt ein vorläufiges Passwort, das du der Person gibst (es gibt keine Passwort-Mail).
+      „Sperren“ meldet das Konto ab und beendet laufende Partien. Es lässt sich wieder aufheben. „Löschen“ ist endgültig;
+      Custom Games der Person bleiben und lassen sich unten einzeln löschen.</p>
+    <p class="hint">Rechte je Konto: <b>Duelle</b> – Engine gegen Engine ansehen. <b>Analyse</b> – eigene beendete Partien
+      und Duelle mit den drei besten Zügen ansehen. Ein Haken gilt sofort (die Person sieht die Knöpfe nach wenigen Sekunden).</p>
+    <div class="error" id="newPassword" role="status" style="background:#2d6a4f"></div>
+    <div class="scroll-x scroll-list tall"><table>
+      <thead><tr><th>Name</th><th>Elo</th><th>S / N / R</th><th>Rechte</th><th></th></tr></thead>
+      <tbody id="users"></tbody>
+    </table></div>
+  </section>
+
+  <section class="panel">
+    <h2>Engine-Versionen</h2>
+    <p class="hint">Neue Versionen werden per SSH mit <code>python3 deploy_engine.py …</code> veröffentlicht.
+      Umschalten geht hier – die Website läuft dabei weiter. Eine Version wird erst geprüft und dann aktiv.</p>
+    <p class="hint" id="engineSummary"></p>
+    <p class="hint" id="background"></p>
+    <div class="scroll-x scroll-list short"><table>
+      <thead><tr><th>Status</th><th>Version</th><th>Typ</th><th>Architektur</th><th>Erstellt (UTC)</th><th>Notiz</th><th></th></tr></thead>
+      <tbody id="engines"></tbody>
+    </table></div>
+  </section>
+
+  <section class="panel">
+    <h2>Partien gegen die Engine</h2>
+    <p class="hint">Ergebnis aus Sicht des Spielers, ohne Namen. Neueste zuerst (höchstens 1000).</p>
+    <div class="scroll-x scroll-list tall"><table>
+      <thead><tr><th>Zeit</th><th>Farbe</th><th>Ergebnis</th><th>Grund</th><th>Engine</th><th>Züge</th><th>Endstellung</th></tr></thead>
+      <tbody id="games"></tbody>
+    </table></div>
+  </section>
+
+  <section class="panel">
+    <h2>Custom Games</h2>
+    <div class="scroll-x scroll-list"><table>
+      <thead><tr><th>Name</th><th>Von</th><th>Größe</th><th>Figuren</th><th>Erstellt</th><th></th></tr></thead>
+      <tbody id="variants"></tbody>
+    </table></div>
+  </section>
+
+  <section class="panel" id="votesSection">
+    <h2>Bewertungen</h2>
+    <p class="hint">Jede abgegebene Stimme und ob sie zählt (Regeln auf <a href="/top" style="color:inherit">Schach 2.0</a>).
+      Bei Verdacht auf Mehrfachkonten entfernt „Stimmen entfernen“ <b>alle</b> Stimmen dieses Kontos.</p>
+    <div class="scroll-x scroll-list"><table>
+      <thead><tr><th>Spiel</th><th>Konto</th><th>Sterne</th><th>Zählt</th><th>Geändert</th><th></th></tr></thead>
+      <tbody id="votes"></tbody>
+    </table></div>
+  </section>
+</div>
+
+<script>
+'use strict';
+const $ = id => document.getElementById(id);
+
+async function request(url, body){
+  const options = body === undefined ? {} : {
+    method:'POST',
+    headers:{ 'Content-Type':'application/json', 'X-Requested-With':'tomateto' },
+    body: JSON.stringify(body)
+  };
+  const res = await fetch(url, options);
+  if (res.status === 401) throw new Error('Anmeldung abgelaufen – bitte die Seite neu laden.');
+  const data = await res.json();
+  if (data.error) throw new Error(data.error);
+  return data;
+}
+
+// Alle Inhalte ueber textContent: Spitznamen und Namen kommen von Fremden.
+function cell(row, content, className){
+  const td = document.createElement('td');
+  if (content instanceof Node) td.appendChild(content);
+  else td.textContent = content;
+  if (className) td.className = className;
+  row.appendChild(td);
+  return td;
+}
+function row(table){ const tr = document.createElement('tr'); $(table).appendChild(tr); return tr; }
+function el(tag, text, className){
+  const node = document.createElement(tag);
+  node.textContent = text;
+  if (className) node.className = className;
+  return node;
+}
+function button(text, action){
+  const b = el('button', text, 'btn small');
+  b.type = 'button';
+  b.addEventListener('click', () => action(b));
+  return b;
+}
+const when = ts => new Date(ts * 1000).toLocaleString('de-DE');
+
+let activating = false;
+
+// Was der Server tut, wenn gerade niemand auf eine Antwort wartet.
+function backgroundText(background){
+  if (!background) return '';
+  const p = background.pondering, t = background.training;
+  let text = 'Vorausrechnen: ';
+  if (!p) text += 'aus';
+  else if (!p.games.length) text += 'an, gerade denkt niemand nach';
+  else text += p.games.map(g => 'Partie ' + g.game + ' (' + g.seconds + ' s' +
+    (g.depth ? ', Tiefe ' + g.depth : '') + (g.expected ? ', erwartet ' + g.expected : '') + ')').join(', ');
+  text += ' · Training im Leerlauf: ';
+  if (!t) text += 'aus';
+  else text += (!t.running ? 'wartet' : t.paused ? 'angehalten, jemand wartet auf eine Antwort' : 'läuft') +
+    (t.last ? ' – ' + t.last : '');
+  return text;
+}
+
+async function loadEngines(){
+  if (activating) return;
+  const data = await request('/api/admin/engines');
+  $('engines').textContent = '';
+  $('engineSummary').textContent = (data.ready ? 'Aktiv: ' + data.ready : 'Keine Version aktiv.') +
+    ' · laufende Partien gegen die Engine: ' + data.engine_games.running + ' / ' + data.engine_games.max +
+    ' · Engine-Prozesse: ' + data.processes +
+    (data.wanted && data.wanted !== data.ready ? ' · angefordert, aber (noch) nicht aktiv: ' + data.wanted : '');
+  $('background').textContent = backgroundText(data.background);
+  for (const v of data.versions){
+    const tr = row('engines');
+    const status = document.createElement('div');
+    if (v.active) status.appendChild(el('span', 'aktiv', 'tag active'));
+    else if (v.error){
+      status.appendChild(el('span', 'fehlerhaft', 'tag bad'));
+      status.appendChild(el('div', v.error, 'hint'));
+    } else status.appendChild(el('span', v.verified ? 'geprüft' : 'bereit', 'tag'));
+    cell(tr, status);
+    cell(tr, v.name === v.id ? v.id : v.name + ' (' + v.id + ')');
+    cell(tr, v.type);
+    cell(tr, v.arch || '–');
+    cell(tr, v.created.replace('T', ' ').replace('Z', ''));
+    cell(tr, v.note);
+    cell(tr, v.active ? '' : button('Aktivieren', async b => {
+      activating = true;
+      b.disabled = true; b.textContent = 'Prüfe …';
+      $('error').textContent = '';
+      try{ await request('/api/admin/engines/activate', { id: v.id }); }
+      catch(e){ $('error').textContent = e.message; }
+      activating = false;
+      loadEngines().catch(showError);
+    }));
+  }
+}
+
+async function loadGames(){
+  const data = await request('/api/admin/games');
+  $('games').textContent = '';
+  for (const g of data.games){
+    const tr = row('games');
+    cell(tr, when(g.ts)); cell(tr, g.human_color);
+    cell(tr, g.result, ['win', 'loss', 'draw'].includes(g.result) ? g.result : '');
+    cell(tr, g.reason);
+    cell(tr, g.engine_id || (g.source === 'csv' ? 'alte Website' : '–'));
+    const details = document.createElement('details');
+    details.append(el('summary', g.moves ? g.moves.split(';').length + ' Halbzüge' : 'keine'), el('code', g.moves.split(';').join(' ')));
+    cell(tr, details);
+    cell(tr, el('code', g.final_fen));
+  }
+}
+
+async function loadVariants(){
+  const data = await request('/api/variants');
+  $('variants').textContent = '';
+  for (const v of data.variants){
+    const tr = row('variants');
+    const link = el('a', v.name);
+    link.href = '/variants?id=' + v.id;
+    link.style.color = 'inherit';
+    cell(tr, link);
+    cell(tr, v.original ? 'Original' : v.owner || '–');
+    cell(tr, v.width + '×' + v.height);
+    cell(tr, v.pieces.map(p => p.name).join(', '));
+    cell(tr, when(v.created));
+    // Zweimal klicken zum Loeschen (statt eines Dialogs).
+    cell(tr, v.builtin ? 'eingebaut' : button('Löschen', async b => {
+      if (b.dataset.armed !== '1'){
+        b.dataset.armed = '1';
+        b.textContent = 'Wirklich löschen?';
+        setTimeout(() => { b.dataset.armed = ''; b.textContent = 'Löschen'; }, 4000);
+        return;
+      }
+      try{ await request('/api/admin/variants/delete', { id: v.id }); await loadVariants(); }
+      catch(e){ showError(e); }
+    }));
+  }
+}
+
+async function loadVotes(){
+  const data = await request('/api/admin/ratings');
+  $('votes').textContent = '';
+  for (const v of data.votes){
+    const tr = row('votes');
+    cell(tr, v.variant_name); cell(tr, v.user_name); cell(tr, '★'.repeat(v.stars));
+    cell(tr, v.counts ? 'ja' : 'nein: ' + v.why, v.counts ? 'win' : 'loss');
+    cell(tr, when(v.updated));
+    // Zweimal klicken zum Entfernen.
+    cell(tr, button('Stimmen entfernen', async b => {
+      if (b.dataset.armed !== '1'){
+        b.dataset.armed = '1';
+        b.textContent = 'Wirklich alle?';
+        setTimeout(() => { b.dataset.armed = ''; b.textContent = 'Stimmen entfernen'; }, 4000);
+        return;
+      }
+      try{ await request('/api/admin/ratings/remove', { user_id: v.user_id }); await loadVotes(); }
+      catch(e){ showError(e); }
+    }));
+  }
+}
+
+function showError(e){ $('error').textContent = e.message; }
+
+// Haken je Konto: Engine-Duelle, Analyse, mehr als 3 eigene Spiele
+function rightBoxes(u){
+  const box = el('div', '', 'rights');
+  const inputs = {};
+  for (const [key, label, value] of [['duels', 'Duelle', u.can_duel], ['analysis', 'Analyse', u.can_analyse],
+    ['many_games', 'Unbegrenzt Spiele', u.many_games]]){
+    const wrap = document.createElement('label');
+    const input = document.createElement('input');
+    input.type = 'checkbox';
+    input.checked = value;
+    input.dataset.right = key;
+    input.setAttribute('aria-label', label + ' für ' + u.name);
+    inputs[key] = input;
+    wrap.append(input, ' ' + label);
+    box.appendChild(wrap);
+    input.addEventListener('change', async () => {
+      for (const other of Object.values(inputs)) other.disabled = true;
+      try{
+        await request('/api/admin/users/features',
+          { id: u.id, duels: inputs.duels.checked, analysis: inputs.analysis.checked,
+            many_games: inputs.many_games.checked });
+      }catch(e){ showError(e); }
+      await loadUsers();
+    });
+  }
+  return box;
+}
+
+async function loadUsers(){
+  const data = await request('/api/admin/users');
+  $('users').textContent = '';
+  for (const u of data.users){
+    const tr = row('users');
+    cell(tr, u.name); cell(tr, u.rating);
+    cell(tr, u.wins + ' / ' + u.losses + ' / ' + u.draws);
+    const actions = el('div', '', 'btnrow');
+    // Zweimal klicken: das alte Passwort ist danach weg.
+    actions.appendChild(twice('Neues Passwort', 'Wirklich zurücksetzen?', async () => {
+      const result = await request('/api/admin/users/reset-password', { id: u.id });
+      $('newPassword').textContent = 'Vorläufiges Passwort für ' + u.name + ': ' + result.password;
+    }));
+    actions.appendChild(twice(u.blocked ? 'Entsperren' : 'Sperren',
+      u.blocked ? 'Wirklich entsperren?' : 'Wirklich sperren?', async () => {
+        await request('/api/admin/users/block', { id: u.id, blocked: !u.blocked });
+        await loadUsers();
+      }));
+    actions.appendChild(twice('Löschen', 'Endgültig löschen?', async () => {
+      await request('/api/admin/users/delete', { id: u.id, delete_games: false });
+      await loadUsers();
+    }));
+    if (u.blocked) tr.firstChild.appendChild(el('span', ' gesperrt', 'tag bad'));
+    cell(tr, rightBoxes(u));
+    cell(tr, actions);
+  }
+}
+
+// Ein Knopf, der erst beim zweiten Klick etwas tut.
+function twice(label, question, action){
+  return button(label, async b => {
+    if (b.dataset.armed !== '1'){
+      b.dataset.armed = '1';
+      b.textContent = question;
+      setTimeout(() => { b.dataset.armed = ''; b.textContent = label; }, 4000);
+      return;
+    }
+    b.dataset.armed = ''; b.textContent = label;
+    b.disabled = true;
+    try{ await action(); }catch(e){ showError(e); }
+    b.disabled = false;
+  });
+}
+
+function showDonate(data){
+  $('donate').value = data.donate_url;
+  $('donateState').textContent = data.donate_url ? 'Der Knopf führt zu ' + data.donate_url : 'Kein Spendenknopf – noch nichts eingetragen.';
+}
+$('donateForm').addEventListener('submit', async event => {
+  event.preventDefault();
+  $('error').textContent = '';
+  try{ showDonate(await request('/api/admin/settings', { donate: $('donate').value })); }
+  catch(e){ showError(e); }
+});
+
+function showSettings(data){
+  showDonate(data);
+  $('levy').checked = !!data.levy_mode;
+  $('levyState').textContent = data.levy_mode ? 'Eingeschaltet: In der Sprachauswahl steht „Levy“.' : 'Ausgeschaltet.';
+  // ein aelterer Server (vor dem Umschalten) kennt diese Einstellungen nicht
+  if (data.max_engine_games === undefined) return;
+  for (const box of document.querySelectorAll('[data-switch]')){
+    const name = box.dataset.switch;
+    const possible = !data.available || data.available[name] !== false;
+    box.checked = !!data[name] && possible;
+    box.disabled = !possible;
+  }
+  $('trainingLocked').hidden = !(data.available && data.available.idle_training === false);
+  $('liveMatches').textContent = data.live_matches === undefined ? ''
+    : 'Gerade laufen ' + data.live_matches + ' (mit einem Zug in den letzten 30 Minuten).';
+  for (const name of ['max_engine_games', 'max_matches', 'engine_idle_minutes', 'claim_hours', 'notice', 'impressum', 'privacy'])
+    if (document.activeElement !== $(name)) $(name).value = data[name];
+  const missing = [data.impressum ? '' : 'Impressum', data.privacy ? '' : 'Datenschutzerklärung'].filter(Boolean);
+  const unfinished = /\[[^\]\n]{3,}\]/.test(data.impressum + data.privacy);
+  $('legalMissing').textContent = missing.length ? 'Noch leer: ' + missing.join(' und ') + '.'
+    : unfinished ? 'In den Texten stehen noch Platzhalter in eckigen Klammern.' : '';
+}
+
+async function save(changes, state, done){
+  $('error').textContent = '';
+  $(state).textContent = '';
+  try{
+    showSettings(await request('/api/admin/settings', changes));
+    $(state).textContent = done;
+  }catch(e){ showError(e); request('/api/admin/settings').then(showSettings).catch(showError); }
+}
+for (const box of document.querySelectorAll('[data-switch]'))
+  box.addEventListener('change', () => save({ [box.dataset.switch]: box.checked }, 'operationState', 'Gespeichert.'));
+$('limitsForm').addEventListener('submit', event => {
+  event.preventDefault();
+  const changes = {};
+  for (const name of ['max_engine_games', 'max_matches', 'engine_idle_minutes', 'claim_hours'])
+    changes[name] = Number($(name).value);
+  save(changes, 'operationState', 'Gespeichert, gilt ab sofort.');
+});
+$('noticeForm').addEventListener('submit', event => {
+  event.preventDefault();
+  save({ notice: $('notice').value }, 'operationState', 'Gespeichert.');
+});
+$('legalForm').addEventListener('submit', event => {
+  event.preventDefault();
+  save({ impressum: $('impressum').value, privacy: $('privacy').value }, 'legalState', 'Gespeichert.');
+});
+
+/* ---------------- Feedback ---------------- */
+const FEEDBACK_KINDS = { idea: 'Idee', bug: 'Fehler', game: 'Spiel', other: 'Sonstiges' };
+async function loadFeedback(deleteId){
+  const data = await request('/api/admin/feedback', deleteId === undefined ? undefined : { delete: deleteId });
+  const box = $('feedbackList');
+  box.replaceChildren();
+  $('feedbackCount').textContent = data.items.length ? '(' + data.items.length + ')' : '';
+  if (!data.items.length){
+    const empty = document.createElement('p');
+    empty.className = 'hint';
+    empty.textContent = 'Noch keine Rückmeldungen.';
+    box.appendChild(empty);
+  }
+  for (const item of data.items){
+    const entry = document.createElement('div');
+    entry.style.cssText = 'border-top:1px solid rgba(255,255,255,.15);padding:8px 0';
+    const head = document.createElement('strong');
+    head.textContent = new Date(item.ts * 1000).toLocaleString('de-DE') + ' · ' + (FEEDBACK_KINDS[item.kind] || item.kind) +
+      (item.page ? ' · ' + item.page : '');
+    const text = document.createElement('p');
+    text.style.cssText = 'white-space:pre-wrap;margin:4px 0';
+    text.textContent = item.text;
+    const remove = document.createElement('button');
+    remove.className = 'btn small';
+    remove.type = 'button';
+    remove.textContent = 'Löschen';
+    remove.addEventListener('click', () => loadFeedback(item.id).catch(showError));
+    entry.append(head, text, remove);
+    box.appendChild(entry);
+  }
+}
+
+/* ---------------- Info-Seite ---------------- */
+async function loadAbout(){
+  const about = await (await fetch('/api/about')).json();
+  $('aboutText').value = about.text;
+  $('aboutPhoto').hidden = $('aboutRemove').hidden = !about.photo;
+  if (about.photo) $('aboutPhoto').src = '/about/photo?v=' + encodeURIComponent(about.photo_version);
+}
+async function saveAbout(body, done){
+  $('aboutState').textContent = '';
+  try{
+    await request('/api/admin/about', body);
+    $('aboutState').textContent = done;
+    await loadAbout();
+  }catch(e){ showError(e); }
+}
+$('aboutForm').addEventListener('submit', event => {
+  event.preventDefault();
+  saveAbout({ text: $('aboutText').value }, 'Gespeichert.');
+});
+$('aboutRemove').addEventListener('click', () => saveAbout({ photo: '' }, 'Bild entfernt.'));
+$('aboutFile').addEventListener('change', async () => {
+  const file = $('aboutFile').files[0];
+  if (!file) return;
+  try{
+    const bitmap = await createImageBitmap(file);
+    const scale = Math.min(1, 720 / Math.max(bitmap.width, bitmap.height));
+    const canvas = document.createElement('canvas');
+    canvas.width = Math.round(bitmap.width * scale);
+    canvas.height = Math.round(bitmap.height * scale);
+    const context = canvas.getContext('2d');
+    context.fillStyle = '#fff';
+    context.fillRect(0, 0, canvas.width, canvas.height);
+    context.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+    let data = '';
+    for (const quality of [0.9, 0.82, 0.74, 0.66, 0.58, 0.5, 0.4]){
+      data = canvas.toDataURL('image/jpeg', quality);
+      if ((data.length - data.indexOf(',') - 1) * 0.75 < 170 * 1024) break;
+    }
+    await saveAbout({ photo: data }, 'Bild gespeichert.');
+  }catch(e){ showError(e); }
+  $('aboutFile').value = '';
+});
+
+const TEMPLATES = {
+  impressum: [
+    'Angaben zum Betreiber',
+    '',
+    '[Vor- und Nachname]',
+    '[Straße und Hausnummer]',
+    '[Postleitzahl und Ort]',
+    '',
+    'Kontakt',
+    'E-Mail: [E-Mail-Adresse]',
+    '',
+    'Dies ist ein privates Projekt.'
+  ].join('\n'),
+  privacy: [
+    'Datenschutzerklärung',
+    '',
+    '1. Verantwortlich',
+    'Siehe Impressum. Kontakt für Datenschutzfragen: [E-Mail-Adresse]',
+    '',
+    '2. Aufruf der Seite',
+    'Die Seite läuft auf einem eigenen kleinen Rechner (Raspberry Pi). Erreichbar ist sie über Cloudflare ' +
+      '(Cloudflare, Inc., USA, über einen Cloudflare-Tunnel). Cloudflare leitet die Anfragen weiter und verarbeitet ' +
+      'dabei technisch nötige Verbindungsdaten wie die IP-Adresse. [Prüfen: Vertrag zur Auftragsverarbeitung mit ' +
+      'Cloudflare und Übermittlung in die USA.]',
+    'Unser Server speichert keine IP-Adressen. Sie stehen nur kurz im Arbeitsspeicher, um Missbrauch zu bremsen ' +
+      '(zum Beispiel viele falsche Passwörter) und Besuche zu zählen.',
+    'Rechtsgrundlage: berechtigtes Interesse an einem sicheren Betrieb (Art. 6 Abs. 1 lit. f DSGVO).',
+    '',
+    '3. Konto',
+    'Wir fragen keine E-Mail-Adresse. Bei einem Konto speichern wir den gewählten Namen (für andere sichtbar), ' +
+      'einen Hash des Passworts (nie das Passwort), den Zeitpunkt der Registrierung und des letzten Besuchs, die ' +
+      'Elo-Zahl sowie Siege, Niederlagen und Remis. Wer als Gast spielt, gibt nur einen Namen an (kein Passwort); ' +
+      'Gäste werden nach einem Tag ohne Besuch samt ihren Daten gelöscht.',
+    'Rechtsgrundlage: Nutzung des Dienstes (Art. 6 Abs. 1 lit. b DSGVO).',
+    '',
+    '4. Spiele',
+    'Wir speichern selbst erstellte Spiele, Partien mit ihren Zügen, Einladungen und Bewertungen. Name, eigene ' +
+      'Spiele und Elo-Zahl sind für andere sichtbar. Der Betreiber sieht außerdem ein Protokoll der Partien gegen ' +
+      'die Engine.',
+    '',
+    '5. Nutzungszeit',
+    'Um zu sehen, wie die Seite genutzt wird, zählen wir je Tag nur Summen: die Zeit auf der Seite und die ' +
+      'Besuche – nie je Person und nie mit einem Konto verknüpft. Es gibt keine Werbung und keine ' +
+      'Analysedienste von Dritten.',
+    'Rechtsgrundlage: berechtigtes Interesse (Art. 6 Abs. 1 lit. f DSGVO).',
+    '',
+    '6. Cookie und Speicher im Browser',
+    'Erst beim Anmelden wird ein Cookie gesetzt (tm_session, höchstens 30 Tage), damit man angemeldet bleibt. Im ' +
+      'Speicher des Browsers merkt sich die Seite Einstellungen wie Sprache und Spielstufe sowie Entwürfe im ' +
+      'Spiel-Editor. Beides ist für diese Funktionen nötig (§ 25 Abs. 2 TDDDG). Es gibt kein Tracking.',
+    '',
+    '7. Spenden',
+    'Gibt es einen Spendenknopf, ist er nur ein Link zu PayPal. Daten gehen erst dann an PayPal, wenn man ihn ' +
+      'anklickt. Dann gilt die Datenschutzerklärung von PayPal.',
+    '',
+    '8. Sicherungen',
+    'Von der Datenbank wird täglich eine Sicherung angelegt. Die automatischen Sicherungen werden nach 14 Tagen ' +
+      'gelöscht. [Anpassen: wie lange heruntergeladene oder von Hand angelegte Sicherungen aufbewahrt werden.]',
+    '',
+    '9. Löschen',
+    'Das Konto lässt sich jederzeit unter „Account“ löschen. Dabei werden Name, Passwort-Hash und ' +
+      'Bewertungen gelöscht. Partien bleiben ohne Namen erhalten, damit die ' +
+      'Partien anderer lesbar bleiben. Custom Games werden auf Wunsch mitgelöscht. Eine Anmeldung läuft nach ' +
+      '30 Tagen ab.',
+    '',
+    '10. Deine Rechte',
+    'Du hast das Recht auf Auskunft, Berichtigung, Löschung, Einschränkung der Verarbeitung, Datenübertragbarkeit ' +
+      'und Widerspruch (Art. 15 bis 21 DSGVO) und das Recht, dich bei einer Datenschutz-Aufsichtsbehörde zu ' +
+      'beschweren.'
+  ].join('\n')
+};
+// Vorhandener Text wird nicht ohne Nachfrage ersetzt.
+for (const b of document.querySelectorAll('[data-template]'))
+  b.addEventListener('click', () => {
+    const field = $(b.dataset.template);
+    if (field.value.trim() && b.dataset.armed !== '1'){
+      b.dataset.armed = '1';
+      b.textContent = 'Vorhandenen Text ersetzen?';
+      setTimeout(() => { b.dataset.armed = ''; b.textContent = 'Vorlage einfügen'; }, 4000);
+      return;
+    }
+    b.dataset.armed = ''; b.textContent = 'Vorlage einfügen';
+    field.value = TEMPLATES[b.dataset.template];
+    $('legalState').textContent = 'Vorlage eingefügt, noch nicht gespeichert.';
+  });
+
+/* ---------------- Rechner und Version ---------------- */
+const gigabytes = bytes => (bytes / 1e9).toFixed(1).replace('.', ',') + ' GB';
+function uptimeText(seconds){
+  const days = Math.floor(seconds / 86400), hours = Math.floor(seconds % 86400 / 3600);
+  return days ? days + (days === 1 ? ' Tag ' : ' Tage ') + hours + ' h' : span(seconds);
+}
+let previousRelease = '';
+async function loadSystem(){
+  const s = await request('/api/admin/system');
+  const tiles = $('systemTiles');
+  tiles.textContent = '';
+  const add = (value, label, detail) => tile(value, label, detail, tiles);
+  if (s.temperature !== null) add(String(s.temperature).replace('.', ',') + ' °C', 'Temperatur', '');
+  if (s.load.length) add(String(s.load[0]).replace('.', ','), 'Auslastung (1 min)', 'bei ' + s.cores + ' Kernen');
+  if (s.memory.total) add(gigabytes(s.memory.used), 'Arbeitsspeicher belegt', 'von ' + gigabytes(s.memory.total));
+  add(gigabytes(s.disk.free), 'Speicherplatz frei', 'von ' + gigabytes(s.disk.total));
+  if (s.uptime !== null) add(uptimeText(s.uptime), 'läuft seit', s.host);
+  $('systemWarning').textContent = s.throttled && s.throttled.length
+    ? 'Der Pi meldet: ' + s.throttled.join(', ') + '. Bitte Netzteil und Kühlung prüfen.' : '';
+  $('adminTries').textContent = 'Falsche Admin-Passwörter in den letzten 24 Stunden: ' + s.admin.failures_24h +
+    (s.admin.locked_now ? ' · zurzeit gesperrte Absender: ' + s.admin.locked_now : '') + '.';
+  const c = s.load_control, m = c.measured;
+  $('loadState').textContent = (c.active ? 'Lage: ' + c.mode + ' · Engine-Plätze ' + c.limits.engine_games +
+      ' · Partien zwischen Spielern höchstens ' + c.limits.matches : 'Ausgeschaltet (feste Grenzen)') +
+    (m.online === undefined ? '' : ' · online ' + m.online + ', laufende Partien ' + m.matches + ', gegen die Engine ' +
+      m.engine_games + ', wartend ' + m.waiting + ', neue Konten (10 min) ' + m.signups_10min) + '.';
+  $('loadEvents').textContent = '';
+  for (const e of c.events){
+    const item = document.createElement('li');
+    item.textContent = new Date(e.time * 1000).toLocaleString('de-DE') + ' – ' + (e.important ? '⚠ ' : '') + e.text;
+    $('loadEvents').appendChild(item);
+  }
+  previousRelease = s.previous;
+  $('versionText').textContent = (s.release ? 'Es läuft Version ' + s.release : 'Die Seite läuft aus dem Quellordner') +
+    (s.previous ? ' · davor: ' + s.previous : ' · keine frühere Version vorhanden') + '.';
+  if ($('rollback').dataset.armed !== '1') $('rollback').disabled = !s.previous || !s.supervised;
+}
+$('rollback').addEventListener('click', async () => {
+  const b = $('rollback');
+  if (b.dataset.armed !== '1'){
+    b.dataset.armed = '1';
+    b.textContent = 'Wirklich zurück zu ' + previousRelease + '?';
+    setTimeout(() => { b.dataset.armed = ''; b.textContent = 'Zurück zur vorigen Version'; }, 5000);
+    return;
+  }
+  b.dataset.armed = ''; b.textContent = 'Zurück zur vorigen Version';
+  b.disabled = true;
+  try{
+    await request('/api/admin/rollback', { release: previousRelease });
+    $('rollbackState').textContent = 'Die Seite schaltet um. Lade diesen Reiter in einigen Sekunden neu.';
+  }catch(e){ showError(e); }
+});
+
+/* ---------------- Sicherungen ---------------- */
+async function loadBackups(){
+  const data = await request('/api/admin/backups');
+  $('backups').textContent = '';
+  for (const entry of data.backups){
+    const tr = row('backups');
+    cell(tr, when(entry.time));
+    cell(tr, entry.automatic ? 'automatisch' : 'von Hand');
+    cell(tr, Math.ceil(entry.size / 1024) + ' KB');
+    const link = el('a', 'Herunterladen', 'btn small');
+    link.href = '/admin/backup/' + encodeURIComponent(entry.name);
+    link.title = entry.name;
+    cell(tr, link);
+  }
+  if (!data.backups.length) cell(row('backups'), 'Noch keine Sicherung.');
+}
+$('backupNow').addEventListener('click', async () => {
+  $('backupNow').disabled = true;
+  try{
+    const done = await request('/api/admin/backups', {});
+    $('backupState').textContent = 'Angelegt: ' + done.name;
+    await loadBackups();
+  }catch(e){ showError(e); }
+  $('backupNow').disabled = false;
+});
+$('levy').addEventListener('change', async () => {
+  try{ showSettings(await request('/api/admin/settings', { levy_mode: $('levy').checked })); }
+  catch(e){ showError(e); }
+});
+request('/api/admin/settings').then(showSettings).catch(showError);
+
+/* ---------------- Statistik ---------------- */
+function span(seconds){
+  const minutes = Math.round(seconds / 60);
+  if (minutes < 60) return minutes + ' min';
+  return Math.floor(minutes / 60) + ' h ' + String(minutes % 60).padStart(2, '0') + ' min';
+}
+function tile(value, label, detail, into){
+  const box = document.createElement('div');
+  box.className = 'tile';
+  const strong = document.createElement('b'), text = document.createElement('span'), small = document.createElement('small');
+  strong.textContent = value; text.textContent = label; small.textContent = detail || '';
+  box.append(strong, text, small);
+  (into || $('tiles')).appendChild(box);
+}
+function fill(table, rows, build){
+  $(table).textContent = '';
+  for (const entry of rows) { const tr = row(table); for (const value of build(entry)) cell(tr, value); }
+  if (!rows.length) cell(row(table), 'Noch nichts.');
+}
+async function loadStats(){
+  const s = await request('/api/admin/stats');
+  const a = s.accounts, t = s.time, g = s.games;
+  $('tiles').textContent = '';
+  tile(a.total, 'Konten', '+' + a.new_7 + ' in 7 Tagen, +' + a.new_30 + ' in 30');
+  tile(a.active_1, 'Konten aktiv (24 h)', a.active_7 + ' in 7 Tagen, ' + a.active_30 + ' in 30');
+  tile(span(t.seconds_1), 'Zeit auf der Seite heute', span(t.seconds_7) + ' in 7 Tagen, ' + span(t.seconds_30) + ' in 30');
+  tile(span(t.total), 'Zeit insgesamt', (t.total ? Math.round(100 * t.members_total / t.total) : 0) + ' % davon angemeldet');
+  tile(t.visits_1, 'Besuche heute', t.visits_7 + ' in 7 Tagen, ' + t.visits_total + ' insgesamt');
+  tile(g.total, 'Custom Games', '+' + g.new_7 + ' in 7 Tagen, +' + g.new_30 + ' in 30');
+  tile(s.engine.started + s.computer.started + s.matches.started, 'Partien begonnen', 'alle Arten zusammen');
+  tile(s.engine.won + s.computer.won, 'Siege gegen Engine und Computer', g.ratings + ' Bewertungen abgegeben');
+  $('statsSince').textContent = t.counted_since ? 'Zeit und Besuche werden seit dem ' + t.counted_since +
+    ' gezählt (nur sichtbare Tabs; keine IP-Adressen gespeichert).' : 'Zeit und Besuche werden ab jetzt gezählt.';
+  fill('statsGames', [['Gegen die Schach-Engine', s.engine], ['Gegen den Computer (Custom Games)', s.computer]],
+       ([name, r]) => [name, r.started, r.active, r.won, r.lost, r.draw, r.aborted]);
+  const m = s.matches;
+  $('statsMatches').textContent = 'Gegeneinander: ' + m.started + ' Partien (' + m.custom + ' in Custom Games), ' +
+    m.active + ' laufen, ' + m.finished + ' beendet: Weiß gewinnt ' + m.white + ', Schwarz ' + m.black +
+    ', Remis ' + m.draw + '; ' + m.aborted + ' abgebrochen.';
+  fill('statsDays', s.days, d => [d.day, d.visits, span(d.minutes * 60), d.accounts, d.games_created, d.games_played]);
+  fill('statsPopular', s.popular, p => [p.name, p.computer, p.players]);
+}
+loadStats().catch(showError);
+setInterval(() => { if (!document.hidden) loadStats().catch(showError); }, 60000);
+loadUsers().catch(showError);
+loadEngines().catch(showError);
+loadGames().catch(showError);
+loadVariants().catch(showError);
+loadAbout().catch(showError);
+loadFeedback().catch(showError);
+// Ein aelterer Server (vor dem Neustart) kennt keine Bewertungen.
+loadVotes().catch(e => { if (e.message === 'not found') $('votesSection').hidden = true; else showError(e); });
+setInterval(() => loadEngines().catch(showError), 5000);
+// Ein aelterer Server (vor dem Umschalten) kennt diese beiden noch nicht.
+const optional = e => { if (e.message !== 'not found') showError(e); };
+loadSystem().catch(optional);
+loadBackups().catch(optional);
+setInterval(() => { if (!document.hidden) loadSystem().catch(optional); }, 10000);
+</script>
+</body>
+</html>

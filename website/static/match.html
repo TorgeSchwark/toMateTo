@@ -1,0 +1,278 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<link rel="icon" href="/favicon.ico?v=2" sizes="32x32">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ToMateTo – Partie</title>
+<link rel="stylesheet" href="/static/common.css">
+<link rel="stylesheet" href="/static/site.css">
+<style>
+.top .sitebar{flex:1 1 320px}
+.layout{display:flex;flex-wrap:wrap;gap:22px;align-items:flex-start}
+aside{flex:1 1 300px;min-width:min(100%,280px);max-width:460px;display:flex;flex-direction:column;gap:14px}
+.player{display:flex;align-items:center;gap:10px;border:1px solid var(--line);border-radius:8px;padding:9px 12px}
+.player.turn{border-color:var(--gold);background:rgba(245,208,66,.14)}
+.player .swatch{width:18px;height:18px;border-radius:50%;border:2px solid #888;flex:none}
+.player .swatch.w{background:#fffdf4}.player .swatch.b{background:#26201d}
+.player .name{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.player .sub{color:var(--muted);font-size:.86rem}
+#status{background:var(--panel);border-radius:8px;padding:12px 14px;font-size:1.05rem}
+#status.over{background:var(--tomato);color:#fff}
+#status.over.won{background:#d9a900;color:#1a1613}
+#offer{border:1px solid var(--gold);border-radius:8px;padding:10px 12px}
+#history{max-height:220px;overflow:auto;font:.9rem/1.7 ui-monospace,Menlo,Consolas,monospace;color:var(--muted)}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header class="top">
+    <div class="sitebar" id="siteBar"></div>
+  </header>
+  <div class="error" id="error" role="alert"></div>
+
+  <div class="layout" id="content" hidden>
+    <div class="board-side">
+      <div class="board-box">
+        <div class="board" id="board" role="grid" aria-label="Spielbrett"></div>
+        <div id="chooser" role="dialog" aria-label="Zug wählen" hidden>
+          <div class="box"><div id="chooserTitle"></div><div class="choices" id="choices"></div></div>
+        </div>
+      </div>
+      <section class="rate-card" id="rateCard" hidden></section>
+      <div id="review"></div>
+      <section class="piece-info" id="pieceInfo" aria-live="polite"></section>
+    </div>
+
+    <aside>
+      <h2 id="title"></h2>
+      <div class="player" id="top"><span class="swatch"></span><span class="name"></span><span class="sub"></span></div>
+      <div class="player" id="bottom"><span class="swatch"></span><span class="name"></span><span class="sub"></span></div>
+      <div id="status" aria-live="polite"></div>
+      <div id="offer" hidden>
+        <p style="margin:0 0 8px">Dein Gegner bietet Remis an.</p>
+        <div class="row">
+          <button type="button" class="btn primary" data-do="draw" data-detail="accept">Remis annehmen</button>
+          <button type="button" class="btn" data-do="draw" data-detail="decline">Ablehnen</button>
+        </div>
+      </div>
+      <div class="row">
+        <button type="button" class="btn" id="draw" data-do="draw" data-detail="offer">Remis anbieten</button>
+        <button type="button" class="btn" id="resign">Aufgeben</button>
+        <button type="button" class="btn" id="abort" data-do="abort">Abbrechen (ohne Wertung)</button>
+        <button type="button" class="btn primary" id="claim" data-do="claim">Sieg beanspruchen</button>
+        <button type="button" class="btn small" id="flip">Brett drehen</button>
+      </div>
+      <p class="hint"><b>Rot</b>: Schlaglinien der angeklickten Figur (eigene Figuren halten sie nicht auf) · ● dorthin darf sie jetzt ziehen · ◯ das kann sie jetzt schlagen<span class="legend-ext" hidden></span></p>
+      <p class="hint" id="rules"></p>
+      <section class="panel">
+        <h2>Züge</h2>
+        <div id="history"></div>
+      </section>
+      <a class="btn" href="/lobby">← Zu den Mitspielern</a>
+    </aside>
+  </div>
+</div>
+
+<script src="/static/config.js"></script>
+<script src="/static/lang-en.js"></script>
+<script src="/static/i18n.js"></script>
+<script src="/static/pieces.js"></script>
+<script src="/static/pieceinfo.js"></script>
+<script src="/static/board.js"></script>
+<script src="/static/review.js"></script>
+<script src="/static/site.js"></script>
+<script src="/static/levy.js"></script>
+<script>
+'use strict';
+const $ = id => document.getElementById(id);
+const matchId = +new URLSearchParams(location.search).get('id') || 0;
+let game = null;      // letzte vollstaendige Antwort
+let live = null;      // Gegner online, Zeit seit dem letzten Zug
+let busy = false;
+let stale = false;    // nach einem Fehler alles neu laden
+let timer = null;
+
+const board = VariantBoard({
+  board:$('board'), chooser:$('chooser'), chooserTitle:$('chooserTitle'), choices:$('choices'),
+  info:$('pieceInfo'),
+  onMove: move => send('move', { move: move.slice(0, 4), ply: game.ply }),
+  onSelect: () => renderStatus()
+});
+
+const review = GameReview({
+  bar:$('review'),
+  load: ply => Site.request('/api/matches/' + matchId + '/at/' + ply),
+  show: past => board.show(I18N.definition(game.definition, game.game), past.state, { last: past.last, mine: null }),
+  live: () => showBoard()
+});
+function showBoard(){
+  board.show(I18N.definition(game.definition, game.game), game.state, {
+    last: game.last, mine: game.status === 'active' ? game.color : null
+  });
+}
+
+async function send(action, body){
+  if (busy) return;
+  busy = true;
+  $('error').textContent = '';
+  try{
+    apply(await Site.request('/api/matches/' + matchId + '/' + action, body));
+  }catch(e){
+    $('error').textContent = e.message;
+    stale = true;
+  }
+  busy = false;
+  schedule(300);
+}
+
+function apply(data){
+  live = data;
+  if (data.unchanged){ renderControls(); renderPlayers(); return; }
+  const first = !game;
+  const wasActive = !first && game.status === 'active';
+  game = data;
+  stale = false;
+  $('content').hidden = false;
+  $('title').textContent = I18N.gameName(game.game);
+  document.title = 'ToMateTo – ' + I18N.gameName(game.game);
+  if (first) board.setFlipped(game.color === 'b');
+  if (!review.viewing()) showBoard();
+  review.update(game.ply);
+  renderPlayers();
+  renderControls();
+  renderHistory();
+  if (game.status !== 'active' && (first || wasActive)) Site.rateCard($('rateCard'), game.variant_id, wasActive);
+  if (first && game.status === 'active' && game.ply === 0) Levy.event('start');
+  if (wasActive && game.status !== 'active')
+    Levy.gameOver({ key:'match:' + matchId, finished:game.status === 'finished',
+                    winner:game.winner, color:game.color, reason:game.reason });
+  Site.refresh();
+}
+
+function renderPlayers(){
+  if (!game) return;
+  const mine = game.color, theirs = mine === 'w' ? 'b' : 'w';
+  for (const [id, color] of [['top', theirs], ['bottom', mine]]){
+    const info = color === 'w' ? game.white : game.black;
+    const element = $(id);
+    const delta = color === 'w' ? game.white_delta : -game.white_delta;
+    element.querySelector('.swatch').className = 'swatch ' + color;
+    element.querySelector('.name').textContent = info.name + (color === mine ? ' ' + t('(du)') : '');
+    let sub = info.rating + ' Elo';
+    if (game.status === 'finished') sub = info.rating + ' → ' + (info.rating + delta) + ' (' + (delta >= 0 ? '+' : '') + delta + ')';
+    else if (color !== mine && live) sub += ' · ' + (live.opponent_online ? t('online') : t('nicht online'));
+    element.querySelector('.sub').textContent = sub;
+    element.classList.toggle('turn', game.status === 'active' && game.state.turn === color);
+  }
+}
+
+function renderStatus(){
+  if (!game) return;
+  const element = $('status');
+  let text, className = '';
+  if (game.status === 'aborted'){ text = t('Partie abgebrochen – keine Wertung.'); className = 'over'; }
+  else if (game.status === 'finished'){
+    const outcome = !game.winner ? t('Remis') : game.winner === game.color ? t('Du hast gewonnen!') : t('Du hast verloren.');
+    text = outcome + ' (' + Site.reason(game.reason) + ')';
+    className = 'over' + (game.winner === game.color ? ' won' : '');
+  } else {
+    const myTurn = game.state.turn === game.color;
+    text = (game.state.check ? t('Schach!') + ' ' : '') + (myTurn ? t('Du bist am Zug.') : t('Warte auf den Zug deines Gegners …'));
+    const chosen = board.selection();
+    if (chosen){
+      if (chosen.own && chosen.color === game.color)
+        text += ' ' + chosen.name + ': ' + (!chosen.targetCount ? t('kein legaler Zug.') : chosen.targetCount === 1
+          ? t('1 Zielfeld.') : t('{n} Zielfelder.', { n:chosen.targetCount }));
+      else if (!chosen.own) text += ' ' + t('Gestrichelt: Reichweite ({piece}).', { piece:chosen.name });
+    }
+  }
+  element.textContent = text;
+  element.className = className;
+}
+
+function renderControls(){
+  if (!game) return;
+  const active = game.status === 'active';
+  const early = game.ply < 2;
+  const theirTurn = game.state.turn !== game.color;
+  const offered = game.draw_offer;
+  $('offer').hidden = !(active && offered && offered !== game.color);
+  $('draw').hidden = !active || early || (!!offered && offered !== game.color);
+  $('draw').disabled = offered === game.color;
+  $('draw').textContent = offered === game.color ? t('Remis angeboten …') : t('Remis anbieten');
+  $('resign').hidden = !active || early;
+  $('abort').hidden = !active || !early;
+  const waited = live ? live.idle_seconds : 0, needed = live ? live.claim_after : 0;
+  $('claim').hidden = !(active && !early && theirTurn && waited >= needed);
+  const days = needed / 86400;
+  const span = days >= 1 ? t('{n} Tage', { n:Math.round(days) }) : t('{n} Minuten', { n:Math.round(needed / 60) });
+  const left = needed - waited;
+  let text = '';
+  if (active && (early || !live)) text = t('Zieht dein Gegner {span} lang nicht, kannst du den Sieg beanspruchen.', { span });
+  else if (active && theirTurn) text = left > 0
+    ? t('⏱ Zieht dein Gegner nicht, kannst du in {time} den Sieg beanspruchen.', { time:Site.duration(left) })
+    : t('⏱ Dein Gegner hat {span} lang nicht gezogen: Du kannst den Sieg beanspruchen.', { span });
+  else if (active) text = left > 0
+    ? t('⏱ Zieh innerhalb von {time}, sonst kann dein Gegner den Sieg beanspruchen.', { time:Site.duration(left) })
+    : t('⏱ Deine Frist ist um: Dein Gegner kann jetzt den Sieg beanspruchen. Zieh schnell.');
+  $('rules').textContent = text;
+  Levy.turn(active && !busy && !theirTurn ? 'match:' + matchId + ':' + game.ply : null);
+}
+
+function renderHistory(){
+  const box = $('history');
+  if (!game.history.length) box.textContent = t('Noch keine Züge.');
+  else clickableMoves(box, game.history.map(entry => I18N.moveText(entry, game.game)), review);
+}
+
+for (const element of document.querySelectorAll('[data-do]')){
+  element.addEventListener('click', () => send(element.dataset.do, { action: element.dataset.detail }));
+}
+// Aufgeben erst beim zweiten Klick.
+$('resign').addEventListener('click', () => {
+  const button = $('resign');
+  if (button.dataset.armed === '1'){
+    button.dataset.armed = '';
+    button.textContent = t('Aufgeben');
+    send('resign', {});
+    return;
+  }
+  button.dataset.armed = '1';
+  button.textContent = t('Wirklich aufgeben?');
+  setTimeout(() => { button.dataset.armed = ''; button.textContent = t('Aufgeben'); }, 4000);
+});
+$('flip').addEventListener('click', () => board.flip());
+
+function schedule(delay){
+  clearTimeout(timer);
+  timer = setTimeout(poll, delay);
+}
+
+// Nachfragen, ob sich etwas getan hat: schnell, wenn der Gegner dran ist.
+async function poll(){
+  if (!busy){
+    try{
+      const known = game && !stale ? '?v=' + game.version : '';
+      const data = await Site.request('/api/matches/' + matchId + known);
+      if (!busy) apply(data);
+      if ($('error').textContent === t('Server nicht erreichbar.')) $('error').textContent = '';
+    }catch(e){
+      if (e.status === 401){ location.href = Site.loginUrl(); return; }
+      $('error').textContent = e.message;
+      if (e.status === 404) return;
+    }
+  }
+  if (game && !stale && game.status !== 'active') return;
+  const waiting = game && game.state.turn !== game.color;
+  schedule(document.hidden ? 10000 : waiting ? 1500 : 3000);
+}
+
+(async function start(){
+  await Site.ready;
+  if (!Site.user){ location.href = Site.loginUrl(); return; }
+  poll();
+})();
+</script>
+</body>
+</html>

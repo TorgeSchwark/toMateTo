@@ -1,0 +1,589 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<link rel="icon" href="/favicon.ico?v=2" sizes="32x32">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ToMateTo – Engine-Duelle</title>
+<link rel="stylesheet" href="/static/common.css">
+<link rel="stylesheet" href="/static/site.css">
+<style>
+.intro{display:flex;flex-wrap:wrap;gap:12px 22px;align-items:center;justify-content:space-between;margin:0 0 18px;
+  padding:8px 14px;background:var(--panel);border:1px solid var(--line);border-radius:12px}
+.intro p{margin:0;flex:1 1 360px;line-height:1.4;font-size:.88rem}
+.intro p b{color:var(--gold)}
+.intro .row{flex:none}
+.btn.red{background:var(--tomato);border-color:var(--tomato);color:#fff}
+.layout{display:flex;flex-wrap:wrap;gap:22px;align-items:flex-start}
+aside{flex:1 1 320px;min-width:min(100%,300px);max-width:520px;display:flex;flex-direction:column;gap:14px}
+.versus{display:flex;flex-direction:column;gap:4px;margin:0 0 8px}
+.versus .side{display:flex;align-items:baseline;gap:8px;font-size:1.12rem}
+.versus .side small{color:var(--muted);font:.82rem system-ui,sans-serif}
+.versus .dot{display:inline-block;width:.85em;height:.85em;border-radius:50%;border:2px solid #fff;flex:none;transform:translateY(1px)}
+.versus .dot.w{background:#fffdf4;border-color:#1a1a1a}
+.versus .dot.b{background:#26201d;border-color:#f1ece0}
+.cross td,.cross th{text-align:center;white-space:nowrap;padding:6px 8px}.cross td.now{background:rgba(245,208,66,.22)}.cross .name{text-align:left;font-weight:700}
+.counter{font:.95rem system-ui,sans-serif;color:var(--muted);margin:6px 0 4px}
+.counter b{color:var(--paper)}
+.bar{height:8px;border-radius:999px;background:rgba(255,255,255,.14);overflow:hidden}
+.bar i{display:block;height:100%;background:var(--tomato);width:0;transition:width .4s}
+#status{background:var(--panel);border-radius:8px;padding:11px 14px;font-size:1.02rem;min-height:2.9em}
+#status.over{background:var(--tomato);color:#fff}
+#status.past{background:var(--gold);color:#16130f;font-weight:700}
+.tip{margin:0;color:var(--muted);font:.88rem/1.45 system-ui,sans-serif}
+.standings td.num,.standings th.num{text-align:right;white-space:nowrap}
+.standings tr.now td{background:rgba(245,208,66,.14)}
+.standings .rank{color:var(--muted);width:1.6em}
+.standings .name{font-weight:700}
+.standings small{display:block;color:var(--muted);font-weight:400}
+#gameList{position:relative;display:flex;flex-direction:column;gap:2px;margin:0;padding:0;list-style:none}
+#gameList li{display:flex;gap:8px;align-items:baseline;padding:5px 8px;border-radius:7px;font:.92rem system-ui,sans-serif;color:var(--muted)}
+#gameList li.now{background:rgba(245,208,66,.16);color:var(--paper)}
+#gameList li .nr{flex:none;width:1.6em;color:var(--muted)}
+#gameList li .res{margin-left:auto;white-space:nowrap}
+.line{display:flex;gap:10px;align-items:flex-start;padding:9px 0;border-top:1px solid var(--line)}
+.line:first-child{border-top:0}
+.line .score{flex:none;min-width:4.6em;text-align:center;border-radius:7px;padding:4px 6px;font:700 .95rem system-ui,sans-serif;background:#f4f1e8;color:#16130f}
+.line .score.black{background:#26201d;color:#f4f1e8;border:1px solid rgba(255,255,255,.3)}
+.line .rank{flex:none;width:1.4em;color:var(--muted);padding-top:4px}
+.line .moves{display:flex;flex-wrap:wrap;gap:4px 6px;min-width:0}
+.line .moves button{background:var(--panel);color:var(--paper);border:1px solid var(--line);border-radius:6px;padding:3px 8px;cursor:pointer;font-size:.92rem}
+.line .moves button:hover,.line .moves button:focus-visible{border-color:var(--gold)}
+.line .moves button[aria-pressed="true"]{background:var(--gold);color:#16130f;font-weight:700}
+.line.played{background:rgba(245,208,66,.08)}
+#preview{margin-top:8px;background:var(--gold);color:#1a1613;border-radius:8px;padding:8px 12px;width:0;min-width:100%;
+  display:flex;flex-wrap:wrap;gap:8px;align-items:center;font-weight:700}
+#preview .btn{color:#1a1613;border-color:#1a1613}
+#history{max-height:210px;overflow:auto;font:.9rem/1.7 ui-monospace,Menlo,Consolas,monospace;color:var(--muted)}
+#history .move-link.here{background:var(--gold);color:#16130f}
+.notready{padding:26px 22px;text-align:center;color:var(--muted);line-height:1.6}
+@media (max-width:560px){
+  .standings small{display:none}
+  .standings th,.standings td{padding:6px 5px}
+  .intro .row .btn{flex:1 1 100%;text-align:center}
+}
+#review button:first-child,#review button:last-child{display:none}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header class="top">
+    <div class="sitebar" id="siteBar"></div>
+  </header>
+
+  <div class="intro"><p><b>Vier Engines, ein Turnier.</b> Sie spielen auf einem Brett mit Figuren, die es im normalen Schach nicht gibt – eine Partie nach der anderen, wie live.</p></div>
+  <div class="error" id="error" role="alert"></div>
+
+  <div class="notready panel" id="notReady" hidden>
+    Das Turnier wird gerade vorbereitet – schau gleich noch einmal vorbei.
+  </div>
+
+  <div class="layout" id="layout" hidden>
+    <div class="board-side">
+      <div class="versus" id="topSide"><div class="side" id="blackSide"><span class="dot b"></span><span id="blackName"></span><small id="blackBlurb"></small></div></div>
+      <div class="board-box">
+        <div class="board" id="board" role="grid" aria-label="Spielbrett"></div>
+        <div id="chooser" role="dialog" aria-label="Zug wählen" hidden>
+          <div class="box"><div id="chooserTitle"></div><div class="choices" id="choices"></div></div>
+        </div>
+      </div>
+      <div class="versus" id="bottomSide" style="margin:8px 0 0"><div class="side" id="whiteSide"><span class="dot w"></span><span id="whiteName"></span><small id="whiteBlurb"></small></div></div>
+      <div id="review"></div>
+      <section class="rate-card" id="rateCard" hidden></section>
+      <div id="preview" hidden>
+        <span id="previewText"></span>
+        <button type="button" class="btn small" id="closePreview">Zurück zur Stellung</button>
+      </div>
+      <p class="tip" style="margin-top:10px">Tipp: Mit „◀“ gehst du einen Zug zurück – dann zeigt die Analyse an der Seite, was die Engine dort gesehen hat.</p>
+    </div>
+
+    <aside>
+      <section class="panel">
+        <h2 id="title">Engine-Turnier</h2>
+        <p class="counter" id="gameCounter"></p>
+        <label class="field" id="pickBox" hidden>Turnier wählen <select id="pick"></select></label>
+      </section>
+
+      <div id="status" aria-live="polite"></div>
+      <div class="row">
+        <button type="button" class="btn small" id="flip">Brett drehen</button>
+        <button type="button" class="btn small primary" id="backLive" hidden>Zurück zur laufenden Partie</button>
+      </div>
+
+      <section class="panel" id="analysisPanel" hidden>
+        <h2>Analyse dieser Stellung</h2>
+        <p class="hint" id="toMove"></p>
+        <div id="lines" aria-live="polite"></div>
+        <p class="hint" id="played" hidden></p>
+        <p class="hint" id="engineLabel" hidden></p>
+        <p class="hint">Bewertung aus Sicht von Weiß in Bauern (+ gut für Weiß, − gut für Schwarz, M3 = Matt in 3). Klicke einen Zug an, um die Variante auf dem Brett zu sehen.</p>
+      </section>
+
+      <section class="panel">
+        <h2>Tabelle</h2>
+        <div class="scroll-list short">
+          <table class="standings" id="standings">
+            <thead><tr><th></th><th>Engine</th><th class="num">Partien</th><th class="num" title="Siege">Siege</th><th class="num" title="Remis">Remis</th><th class="num" title="Niederlagen">Nied.</th><th class="num">Punkte</th></tr></thead>
+            <tbody></tbody>
+          </table>
+        </div>
+        <p class="hint">Sieg = 1 Punkt, Remis = ½. Gezählt werden die Partien, die du bis hier zu Ende gesehen hast.</p>
+      </section>
+
+      <section class="panel">
+        <h2>Turnierbaum</h2>
+        <ul id="gameList" class="scroll-list short"></ul>
+      </section>
+
+      <a class="info-button" id="infoLink" href="/play" hidden><span class="mark" aria-hidden="true">✦</span><span><strong>Figuren entdecken</strong><small>Was hat der Computer in diesem Spiel gelernt? Wie stark ist jede Figur, wo steht sie am besten?</small></span></a>
+
+      <section class="panel">
+        <h2>Züge</h2>
+        <div id="history"></div>
+      </section>
+    </aside>
+  </div>
+</div>
+
+<script src="/static/config.js"></script>
+<script src="/static/lang-en.js"></script>
+<script src="/static/i18n.js"></script>
+<script src="/static/pieces.js"></script>
+<script src="/static/pieceinfo.js"></script>
+<script src="/static/board.js"></script>
+<script src="/static/review.js"></script>
+<script src="/static/site.js"></script>
+<script src="/static/levy.js"></script>
+<script src="/static/engine-view.js"></script>
+<script>
+'use strict';
+const $ = id => document.getElementById(id);
+const MIN_DELAY = 4000, MAX_DELAY = 10000;     // Pause zwischen zwei Zügen: zufällig, wie bei einer echten Partie
+const RESULT_PAUSE = 12000;                    // so lange bleibt das Ergebnis stehen
+const SAVE_BASE = 'tomateto.tournament';
+const WHICH = (new URLSearchParams(location.search).get('t') || '').replace(/[^a-z0-9]/g, '');
+let SAVE_KEY = SAVE_BASE;   // je Konto (Start)
+let old = false;            // eine schon gesehene Partie wird noch einmal angesehen
+let liveSpot = null;        // wo die laufende Partie stand
+
+let index = null;          // Turnier: Spiel, Engines, Partienliste
+let definition = null;     // Spiel (für das Brett)
+let engines = {};          // id -> {id, name, blurb}
+let current = null;        // geladene Partie (Züge, Stellungen, Analyse)
+let g = 0;                 // Nummer der gezeigten Partie (ab 0)
+let ply = 0;               // wie weit die Partie "gerade gespielt" ist
+let loop = 1;
+let remaining = 0;         // ms bis zum nächsten Zug
+let finished = false;      // das Ergebnis der Partie steht
+let paused = false;
+let tally = {};            // Engine -> {games, wins, draws, losses, points}
+let counted = new Set();   // Partien, die schon in der Tabelle stehen
+let preview = null;        // {line, step}: eine Variante wird angesehen
+const cache = new Map();   // Nummer -> Partie
+let loading = false;
+
+const board = VariantBoard({
+  board:$('board'), chooser:$('chooser'), chooserTitle:$('chooserTitle'), choices:$('choices'),
+  info:null, onMove: () => {}
+});
+const defView = () => I18N.definition(definition, definition.name);
+const moveText = entry => I18N.moveText(entry, definition.name);
+const nameOf = id => engines[id] ? engines[id].name : id;
+
+/* ---------------- Stellungen ---------------- */
+// Die Datei speichert jede Stellung kompakt (zwei Zeichen je Feld); das Brett will die lange Form.
+function cellsOf(packed){
+  const cells = [];
+  for (let i = 0; i < packed.length; i += 2){
+    cells.push(packed[i] === '-' ? null : [parseInt(packed[i], 36), +packed[i + 1], 0]);
+  }
+  return cells;
+}
+function stateOf(packed){
+  return {
+    width:definition.width, height:definition.height, turn:packed.t, status:packed.s, check:false,
+    cells:cellsOf(packed.c), royals_in_check:packed.k || [], zones:packed.z || {}, wards:packed.w || {},
+    legal:packed.l || [], reach:[], lines:{}, attacks:{}
+  };
+}
+// Stellung nach den ersten k Zügen einer analysierten Variante (nur die geänderten Felder werden gespeichert)
+function lineState(base, line, k){
+  const state = stateOf(base);
+  let turn = base.t;
+  for (let i = 0; i <= k; i++){
+    for (const [square, packed] of line.steps[i].d)
+      state.cells[square] = packed === null ? null : [parseInt(packed[0], 36), +packed[1], 0];
+    turn = turn === 'w' ? 'b' : 'w';
+  }
+  state.turn = turn;
+  state.zones = {}; state.wards = {};
+  return state;
+}
+
+/* ---------------- Anzeige ---------------- */
+function draw(){
+  if (!current) return;
+  const shown = review.viewing() ? reviewPly : ply;
+  const result = current.analysis[shown];
+  let last = shown ? current.moves[shown - 1].move : null;
+  if (preview && result && result.lines){
+    const line = result.lines[preview.line], step = line.steps[preview.step];
+    board.show(defView(), lineState(current.states[shown], line, preview.step), { last: step.move, mine:null });
+  } else {
+    board.show(defView(), stateOf(current.states[shown]), { last, mine:'both' });
+  }
+  $('preview').hidden = !preview;
+  if (preview) $('previewText').textContent = t('Vorschau: Variante {line}, Zug {step}',
+    { line:preview.line + 1, step:preview.step + 1 });
+}
+
+function drawHeader(){
+  const white = engines[current.white], black = engines[current.black];
+  $('whiteName').textContent = white.name;
+  $('blackName').textContent = black.name;
+  $('whiteBlurb').textContent = I18N.server(white.blurb);
+  $('blackBlurb').textContent = I18N.server(black.blurb);
+  const plies = index.games.map(x => x.plies);
+  const before = plies.slice(0, g).reduce((a, b) => a + b, 0);
+  const total = plies.reduce((a, b) => a + b, 0);
+  const done = before + ply;
+  $('title').textContent = t('Engine-Turnier: {game}', { game:I18N.gameName(index.title) }) +
+    (loop > 1 ? ' · ' + t('Durchgang {n}', { n:loop }) : '');
+  $('gameCounter').textContent = t('Partie {n} von {total} · Zug {move}',
+    { n:g + 1, total:index.games.length, move:Math.ceil(ply / 2) });
+}
+
+function renderHistory(){
+  const box = $('history');
+  const key = current.number + ':' + ply;
+  if (box.dataset.shown === key) { markHere(); return; }
+  box.dataset.shown = key;
+  clickableMoves(box, current.moves.slice(0, ply).map(m => moveText(m.text)), review);
+  markHere();
+}
+function markHere(){
+  const here = review.viewing() ? reviewPly : null;
+  for (const [i, button] of [...$('history').querySelectorAll('.move-link')].entries())
+    button.classList.toggle('here', here === i + 1);
+}
+
+function renderStatus(){
+  const element = $('status');
+  let text, mode = '';
+  if (review.viewing()){
+    text = t('Rückblick – das Turnier läuft weiter.');
+    mode = 'past';
+  } else if (finished){
+    const reason = current.reason ? ' (' + Site.reason(current.reason) + ')' : '';
+    text = (current.winner === 'w' ? t('{name} gewinnt', { name:nameOf(current.white) })
+          : current.winner === 'b' ? t('{name} gewinnt', { name:nameOf(current.black) }) : t('Remis')) + reason;
+    mode = 'over';
+  } else if (paused){
+    text = t('Pausiert.');
+  } else {
+    const mover = ply % 2 === 0 ? nameOf(current.white) : nameOf(current.black);
+    const seconds = Math.max(0, Math.ceil(remaining / 1000));
+    const last = ply ? current.moves[ply - 1] : null;
+    text = (last ? (last.book ? t('Eröffnungszug: {move}', { move:moveText(last.text) })
+                              : t('Letzter Zug: {move}', { move:moveText(last.text) })) + ' · ' : '') +
+      t('{name} ist am Zug …', { name:mover });
+  }
+  if (element.textContent !== text) element.textContent = text;
+  element.className = mode;
+}
+
+function renderStandings(){
+  const body = document.querySelector('#standings tbody');
+  body.textContent = '';
+  const rows = index.engines.map(e => ({ ...e, ...(tally[e.id] || { games:0, wins:0, draws:0, losses:0, points:0 }) }));
+  rows.sort((a, b) => b.points - a.points || b.wins - a.wins || a.name.localeCompare(b.name));
+  rows.forEach((row, i) => {
+    const tr = document.createElement('tr');
+    if (current && (row.id === current.white || row.id === current.black)) tr.className = 'now';
+    const name = Site.node('td', undefined, 'name');
+    name.append(row.name, Site.node('small', I18N.server(row.blurb)));
+    tr.append(Site.node('td', String(i + 1), 'rank'), name, Site.node('td', String(row.games), 'num'),
+      Site.node('td', String(row.wins), 'num'), Site.node('td', String(row.draws), 'num'),
+      Site.node('td', String(row.losses), 'num'), Site.node('td', I18N.number(row.points, 1), 'num'));
+    body.append(tr);
+  });
+}
+
+function renderCross(){
+  const table = $('cross');
+  table.textContent = '';
+  const head = document.createElement('tr');
+  head.append(Site.node('th', ''));
+  for (const e of index.engines) head.append(Site.node('th', e.name));
+  table.append(head);
+  const mark = (entry, own) => {
+    const gi = index.games.indexOf(entry);
+    if (counted.has(entry.number) || (gi === g && finished && !old)) {
+      const score = entry.winner ? (entry.winner === own ? '1' : '0') : '½';
+      return score;
+    }
+    return gi === g ? '▶' : '·';
+  };
+  for (const a of index.engines){
+    const tr = document.createElement('tr');
+    tr.append(Site.node('td', a.name, 'name'));
+    for (const b of index.engines){
+      if (a.id === b.id){ tr.append(Site.node('td', '■')); continue; }
+      const asWhite = index.games.find(x => x.white === a.id && x.black === b.id);
+      const asBlack = index.games.find(x => x.white === b.id && x.black === a.id);
+      const parts = [];
+      if (asWhite) parts.push(mark(asWhite, 'w'));
+      if (asBlack) parts.push(mark(asBlack, 'b'));
+      const td = Site.node('td', parts.length ? parts.join(' | ') : '–');
+      if ([asWhite, asBlack].some(x => x && index.games.indexOf(x) === g)) td.className = 'now';
+      tr.append(td);
+    }
+    table.append(tr);
+  }
+}
+
+function renderGameList(){
+  const list = $('gameList');
+  list.textContent = '';
+  index.games.forEach((entry, i) => {
+    const li = Site.node('li', undefined, i === g ? 'now' : '');
+    const seen = counted.has(entry.number) || (i === g && finished);
+    li.append(Site.node('span', String(entry.number), 'nr'),
+      Site.node('span', nameOf(entry.white) + ' (' + t('Weiß') + ') – ' + nameOf(entry.black) + ' (' + t('Schwarz') + ')'),
+      Site.node('span', seen ? (entry.winner ? (entry.winner === 'w' ? '1–0' : '0–1') : '½–½') : (i === g ? t('läuft') : t('folgt')), 'res'));
+    if (seen && i !== g || (old && seen)){
+      li.style.cursor = 'pointer';
+      li.title = t('Diese Partie noch einmal ansehen');
+      li.addEventListener('click', () => openOld(i));
+    }
+    list.append(li);
+  });
+  // nur die Liste selbst scrollt, nie die ganze Seite
+  const now = list.querySelector('.now');
+  if (now) list.scrollTop = Math.max(0, now.offsetTop - list.clientHeight / 2);
+}
+
+/* ---------------- Analyse (nur beim Zurückblättern) ---------------- */
+let reviewPly = 0;
+function numbered(step, k){
+  const absolute = reviewPly + k, number = Math.floor(absolute / 2) + 1;
+  const text = moveText(step.text);
+  if (absolute % 2 === 0) return number + '. ' + text;
+  return k === 0 ? number + '… ' + text : text;
+}
+
+function renderAnalysis(){
+  const panel = $('analysisPanel');
+  panel.hidden = !review.viewing();
+  if (panel.hidden) return;
+  const result = current.analysis[reviewPly], position = current.states[reviewPly];
+  const box = $('lines');
+  box.textContent = '';
+  $('played').hidden = $('engineLabel').hidden = true;
+  $('toMove').textContent = result.over ? '' : position.t === 'w' ? t('Weiß ist am Zug.') : t('Schwarz ist am Zug.');
+  if (result.over){
+    box.append(Site.node('p', t('Hier ist die Partie zu Ende.'), 'hint'));
+    return;
+  }
+  if (!result.lines || !result.lines.length){ box.append(Site.node('p', t('Keine Züge gefunden.'), 'hint')); return; }
+  result.lines.forEach((line, i) => {
+    const row = Site.node('div', undefined, 'line' + (result.played && result.played.rank === i + 1 ? ' played' : ''));
+    row.append(Site.node('span', (i + 1) + '.', 'rank'));
+    const black = line.score.mate !== undefined ? line.score.mate < 0 : line.score.cp < 0;
+    row.append(Site.node('span', EngineView.score(line.score), 'score' + (black ? ' black' : '')));
+    const moves = Site.node('div', undefined, 'moves');
+    line.steps.forEach((step, k) => {
+      const button = Site.node('button', numbered(step, k));
+      button.type = 'button';
+      button.setAttribute('aria-pressed', !!preview && preview.line === i && preview.step === k);
+      button.addEventListener('click', () => { preview = { line:i, step:k }; draw(); renderAnalysis(); });
+      moves.append(button);
+    });
+    row.append(moves);
+    box.append(row);
+  });
+  if (reviewPly < current.moves.length){
+    const move = moveText(current.moves[reviewPly].text);
+    $('played').hidden = false;
+    $('played').textContent = result.played && result.played.rank
+      ? t('In der Partie gespielt: {move} – Platz {rank} der besten Züge.', { move, rank:result.played.rank })
+      : t('In der Partie gespielt: {move} – nicht unter den besten drei.', { move });
+  }
+  const depth = Math.max(...result.lines.map(line => line.depth));
+  $('engineLabel').hidden = false;
+  $('engineLabel').textContent = t('Suchtiefe {depth}', { depth }) + ' · ' + I18N.server(result.engine || '');
+}
+
+const review = GameReview({
+  bar:$('review'),
+  load: async n => ({ ply:n }),
+  show: past => { reviewPly = past.ply; preview = null; draw(); renderAnalysis(); renderStatus(); markHere(); },
+  live: () => { preview = null; draw(); renderAnalysis(); renderStatus(); markHere(); }
+});
+$('closePreview').addEventListener('click', () => { preview = null; draw(); renderAnalysis(); });
+document.addEventListener('keydown', event => {
+  if (event.key === 'Escape' && preview){ preview = null; draw(); renderAnalysis(); }
+});
+
+/* ---------------- Ablauf ---------------- */
+const randomDelay = () => MIN_DELAY + Math.random() * (MAX_DELAY - MIN_DELAY);
+
+function count(){
+  if (counted.has(current.number)) return;
+  counted.add(current.number);
+  for (const [id, score] of [[current.white, current.winner === 'w' ? 1 : current.winner ? 0 : .5],
+                             [current.black, current.winner === 'b' ? 1 : current.winner ? 0 : .5]]){
+    const row = tally[id] || (tally[id] = { games:0, wins:0, draws:0, losses:0, points:0 });
+    row.games++;
+    row.points += score;
+    if (score === 1) row.wins++; else if (score === 0) row.losses++; else row.draws++;
+  }
+}
+
+function save(){
+  try{ if (!old) localStorage.setItem(SAVE_KEY, JSON.stringify({ g, ply, loop, tally, counted:[...counted] })); }
+  catch(e){ /* nur Komfort */ }
+}
+
+function show(){
+  review.update(ply);
+  draw();
+  drawHeader();
+  renderHistory();
+  renderStatus();
+  renderStandings();
+  renderGameList();
+  renderAnalysis();
+}
+
+async function fetchGame(number){
+  if (!cache.has(number)) cache.set(number, Site.request('/api/tournament/game/' + (WHICH ? WHICH + '/' : '') + number));
+  try{ return await cache.get(number); }
+  catch(e){ cache.delete(number); throw e; }
+}
+
+async function openGame(index0, startPly){
+  loading = true;
+  try{
+    current = await fetchGame(index.games[index0].number);
+  }catch(e){
+    $('error').textContent = e.message;
+    loading = false;
+    return false;
+  }
+  $('error').textContent = '';
+  g = index0;
+  const book = current.moves.filter(m => m.book).length;
+  ply = startPly === undefined ? book : Math.min(startPly, current.moves.length);
+  finished = ply >= current.moves.length;
+  if (finished) count();
+  remaining = finished ? RESULT_PAUSE : randomDelay();
+  loading = false;
+  show();
+  save();
+  // die nächste Partie schon mal holen
+  const next = index.games[(index0 + 1) % index.games.length].number;
+  if (!cache.has(next)) fetchGame(next).catch(() => {});
+  return true;
+}
+
+async function openOld(i){
+  if (loading || (old && i === g)) return;
+  if (!old) liveSpot = { g, ply, finished, remaining };
+  loading = true;
+  let data;
+  try{ data = await fetchGame(index.games[i].number); }catch(e){ loading = false; return; }
+  loading = false;
+  old = true; current = data; g = i; ply = data.moves.length; finished = true;
+  $('backLive').hidden = false;
+  show();
+}
+$('backLive').addEventListener('click', async () => {
+  if (!old) return;
+  old = false;
+  $('backLive').hidden = true;
+  await openGame(liveSpot.g, liveSpot.ply);
+  remaining = liveSpot.remaining;
+});
+
+async function nextGame(){
+  let next = g + 1;
+  if (next >= index.games.length){
+    next = 0;
+    loop++;
+    tally = {};
+    counted = new Set();
+  }
+  await openGame(next);
+}
+
+function advance(){
+  if (finished){ nextGame(); return; }
+  ply++;
+  if (ply >= current.moves.length){
+    finished = true;
+    count();
+    remaining = RESULT_PAUSE;
+  } else {
+    remaining = randomDelay();
+  }
+  show();
+  save();
+}
+
+let lastTick = performance.now();
+setInterval(() => {
+  const now = performance.now(), dt = now - lastTick;
+  lastTick = now;
+  if (!current || loading || old || document.hidden) return;   // läuft von selbst, nur solange der Tab sichtbar ist
+  remaining -= dt;
+  if (remaining <= 0) advance();
+  else renderStatus();
+}, 250);
+
+$('flip').addEventListener('click', () => {
+  board.flip();
+  const flipped = $('topSide').firstChild === $('whiteSide');
+  // Namen folgen dem Brett: oben steht, wer oben spielt
+  if (!flipped){ $('topSide').append($('whiteSide')); $('bottomSide').append($('blackSide')); }
+  else { $('topSide').append($('blackSide')); $('bottomSide').append($('whiteSide')); }
+});
+
+(async function start(){
+  await Site.ready;
+  let data;
+  try{
+    data = await Site.request('/api/tournament' + (WHICH ? '?t=' + WHICH : ''));
+  }catch(e){
+    $('error').textContent = e.message;
+    return;
+  }
+  if (!data.ready){ $('notReady').hidden = false; return; }
+  index = data;
+  definition = data.definition;
+  engines = Object.fromEntries(data.engines.map(e => [e.id, e]));
+  $('layout').hidden = false;
+  for (const entry of data.tournaments || []) $('pick').appendChild(new Option(I18N.gameName(entry.title), entry.id));
+  $('pick').value = WHICH;
+  $('pickBox').hidden = (data.tournaments || []).length < 2;
+  $('pick').addEventListener('change', () => { location.href = $('pick').value ? '/?t=' + $('pick').value : '/'; });
+  try{
+    const list = await Site.request('/api/variants');
+    const game = list.variants.find(v => v.name === index.title);
+    if (game) Site.rateCard($('rateCard'), game.id);
+    if (game && game.training && game.training.insights){ $('infoLink').href = '/info?game=' + game.id; $('infoLink').hidden = false; }
+  }catch(e){ /* nur Komfort */ }
+  SAVE_KEY = SAVE_BASE + ':' + (Site.user ? Site.user.id : 'gast') + (WHICH ? ':' + WHICH : '');
+  let saved = null;
+  try{ saved = JSON.parse(localStorage.getItem(SAVE_KEY) || 'null'); }catch(e){ /* nur Komfort */ }
+  if (saved && saved.g < index.games.length){
+    loop = saved.loop || 1;
+    tally = saved.tally || {};
+    counted = new Set(saved.counted || []);
+    if (await openGame(saved.g, saved.ply)) return;
+  }
+  await openGame(0);
+})();
+</script>
+</body>
+</html>

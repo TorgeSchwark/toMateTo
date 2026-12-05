@@ -1,0 +1,160 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<link rel="icon" href="/favicon.ico?v=2" sizes="32x32">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ToMateTo – Statistik</title>
+<link rel="stylesheet" href="/static/common.css">
+<style>
+section{margin-bottom:28px}
+.tiles{display:grid;grid-template-columns:repeat(auto-fill,minmax(160px,1fr));gap:10px}
+.tile{border:1px solid var(--line);border-radius:10px;padding:10px 12px}
+.tile b{display:block;font-size:1.5rem}
+.tile span{color:var(--muted);font-size:.85rem}
+.charts{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,380px),1fr));gap:18px}
+.chart svg{width:100%;height:150px;display:block}
+.chart rect.bar{fill:#3ecf8e}.chart rect.hit{fill:transparent}.chart g:hover rect.bar{fill:#f5d042}
+.chart .axis{display:flex;justify-content:space-between;color:var(--muted);font-size:.8rem}
+.scroll-x{overflow-x:auto}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header class="top">
+    <h1>To<span class="t">Mate</span>To Statistik</h1>
+    <nav><a href="/admin">Admin</a> <a href="/">Startseite</a></nav>
+  </header>
+  <div class="error" id="error" role="alert"></div>
+  <p class="hint">Nur Summen je Tag: keine Namen, keine Konten, keine IP-Adressen in der Statistik.</p>
+  <p><label>Zeitraum
+    <select id="days">
+      <option value="7">7 Tage</option>
+      <option value="30" selected>30 Tage</option>
+      <option value="90">90 Tage</option>
+      <option value="365">1 Jahr</option>
+    </select></label></p>
+
+  <section class="panel"><h2>Überblick</h2><div class="tiles" id="tiles"></div></section>
+  <section class="panel"><h2>Verlauf</h2><div class="charts" id="trends"></div></section>
+  <section class="panel"><h2>Uhrzeit der Besuche</h2><div class="chart" id="hours"></div></section>
+
+  <section class="panel"><h2>Seiten (Tabs)</h2>
+    <div class="scroll-x"><table>
+      <thead><tr><th>Seite</th><th>Aufrufe</th><th>Zeit gesamt</th><th>Zeit je Aufruf</th></tr></thead>
+      <tbody id="pages"></tbody>
+    </table></div></section>
+
+  <section class="panel"><h2>Gedrückte Knöpfe und Links</h2>
+    <div class="scroll-x"><table>
+      <thead><tr><th>Seite</th><th>Knopf (interner Name)</th><th>Klicks</th></tr></thead>
+      <tbody id="clicks"></tbody>
+    </table></div></section>
+
+  <section class="panel"><h2>Partien gegen Engine und Computer, je Spiel</h2>
+    <p class="hint">Alle gespeicherten Partien, unabhängig vom Zeitraum. Ergebnis aus Sicht der Menschen.</p>
+    <div class="scroll-x"><table>
+      <thead><tr><th>Spiel</th><th>Begonnen</th><th>Mensch gewinnt</th><th>Engine gewinnt</th><th>Remis</th><th>Offen / abgebrochen</th><th>Siegquote Mensch</th></tr></thead>
+      <tbody id="engine"></tbody>
+    </table></div></section>
+
+  <section class="panel"><h2>Partien gegeneinander, je Spiel</h2>
+    <div class="scroll-x"><table>
+      <thead><tr><th>Spiel</th><th>Begonnen</th><th>Weiß gewinnt</th><th>Schwarz gewinnt</th><th>Remis</th></tr></thead>
+      <tbody id="matches"></tbody>
+    </table></div></section>
+</div>
+<script>
+'use strict';
+const $ = id => document.getElementById(id);
+const el = (tag, text, className) => {
+  const e = document.createElement(tag);
+  if (text !== undefined) e.textContent = text;
+  if (className) e.className = className;
+  return e;
+};
+function span(seconds){
+  if (seconds < 60) return Math.round(seconds) + ' s';
+  const minutes = Math.round(seconds / 60);
+  return minutes < 60 ? minutes + ' min' : Math.floor(minutes / 60) + ' h ' + String(minutes % 60).padStart(2, '0') + ' min';
+}
+function table(id, rows){
+  const body = $(id);
+  body.textContent = '';
+  for (const values of rows.length ? rows : [['Noch nichts.']]){
+    const tr = el('tr');
+    for (const v of values) tr.appendChild(el('td', String(v)));
+    body.appendChild(tr);
+  }
+}
+function bars(box, points, format){
+  const ns = 'http://www.w3.org/2000/svg';
+  const top = Math.max(1, ...points.map(p => p[1]));
+  const svg = document.createElementNS(ns, 'svg');
+  svg.setAttribute('viewBox', '0 0 ' + points.length * 10 + ' 100');
+  svg.setAttribute('preserveAspectRatio', 'none');
+  points.forEach(([label, value], i) => {
+    const g = document.createElementNS(ns, 'g');
+    const rect = (cls, y, height) => {
+      const r = document.createElementNS(ns, 'rect');
+      for (const [k, v] of Object.entries({ x: i * 10 + 1, y, width: 8, height, class: cls })) r.setAttribute(k, v);
+      g.appendChild(r);
+    };
+    rect('hit', 0, 100);
+    if (value) rect('bar', 100 - Math.max(1, 100 * value / top), Math.max(1, 100 * value / top));
+    const title = document.createElementNS(ns, 'title');
+    title.textContent = label + ': ' + format(value);
+    g.appendChild(title);
+    svg.appendChild(g);
+  });
+  const axis = el('div', undefined, 'axis');
+  axis.append(el('span', points[0][0]), el('span', 'höchster Wert: ' + format(top === 1 && !points.some(p => p[1]) ? 0 : top)),
+              el('span', points[points.length - 1][0]));
+  box.append(svg, axis);
+}
+
+async function load(){
+  const response = await fetch('/api/admin/usage?days=' + $('days').value);
+  const s = await response.json();
+  if (s.error) throw new Error(s.error);
+  const sum = key => s.days.reduce((n, d) => n + d[key], 0);
+  const visits = sum('visits'), seconds = sum('seconds');
+  $('tiles').textContent = '';
+  for (const [value, label] of [[visits, 'Besuche'], [span(seconds), 'Zeit auf der Seite'],
+      [span(visits ? seconds / visits : 0), 'Durchschnitt je Besuch'], [sum('views'), 'Seitenaufrufe'],
+      [sum('games_created'), 'erstellte Spiele'], [sum('games_played'), 'begonnene Partien'],
+      [sum('accounts'), 'neue Konten'], [sum('clicks'), 'Klicks']]){
+    const tile = el('div', undefined, 'tile');
+    tile.append(el('b', String(value)), el('span', label));
+    $('tiles').appendChild(tile);
+  }
+  $('trends').textContent = '';
+  for (const [key, title, format] of [['visits', 'Besuche je Tag', String], ['seconds', 'Zeit je Tag', span],
+      ['average', 'Durchschnittliche Besuchsdauer', span], ['views', 'Seitenaufrufe', String],
+      ['games_created', 'Erstellte Spiele', String], ['games_total', 'Erstellte Spiele, aufsummiert im Zeitraum', String],
+      ['games_played', 'Begonnene Partien', String], ['accounts', 'Neue Konten', String]]){
+    let running = 0;
+    const points = s.days.map(d => [d.day, key === 'average' ? (d.visits ? Math.round(d.seconds / d.visits) : 0)
+      : key === 'games_total' ? (running += d.games_created) : d[key]]);
+    const box = el('div', undefined, 'chart');
+    box.appendChild(el('h3', title));
+    bars(box, points, format);
+    $('trends').appendChild(box);
+  }
+  $('hours').textContent = '';
+  bars($('hours'), s.hours.map((n, h) => [h + ' Uhr', n]), String);
+  table('pages', s.pages.map(p => [p.page, p.views, span(p.seconds), p.views ? span(p.seconds / p.views) : '–']));
+  table('clicks', s.clicks.map(c => [c.page, c.button, c.count]));
+  table('engine', s.engine.map(g => {
+    const done = g.won + g.lost + g.draw;
+    return [g.name, g.started, g.won, g.lost, g.draw, g.active + g.aborted, done ? Math.round(100 * g.won / done) + ' %' : '–'];
+  }));
+  table('matches', s.matches.map(m => [m.name, m.started, m.white, m.black, m.draw]));
+}
+const run = () => load().then(() => { $('error').textContent = ''; }).catch(e => { $('error').textContent = e.message; });
+$('days').addEventListener('change', run);
+run();
+setInterval(() => { if (!document.hidden) run(); }, 60000);
+</script>
+</body>
+</html>

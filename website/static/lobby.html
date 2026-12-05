@@ -1,0 +1,310 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<link rel="icon" href="/favicon.ico?v=2" sizes="32x32">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ToMateTo – Mitspieler</title>
+<link rel="stylesheet" href="/static/common.css">
+<link rel="stylesheet" href="/static/site.css">
+<style>
+.top .sitebar{flex:1 1 320px}
+.layout{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,420px),1fr));gap:18px;align-items:start}
+.stack{display:flex;flex-direction:column;gap:18px;min-width:0}
+ul.list{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:8px}
+ul.list li{display:flex;flex-wrap:wrap;gap:8px 12px;align-items:center;justify-content:space-between;border:1px solid var(--line);border-radius:8px;padding:9px 12px}
+ul.list li.attention{border-color:var(--gold);background:rgba(245,208,66,.12)}
+ul.list .text{min-width:0;flex:1 1 200px}
+ul.list .sub{color:var(--muted);font-size:.87rem}
+.dot{display:inline-block;width:9px;height:9px;border-radius:50%;background:#5b655a;margin-right:7px}
+.dot.online{background:#3ecf8e}
+.invite-options{display:flex;flex-wrap:wrap;gap:12px;margin-bottom:12px}
+.invite-options label{flex:1 1 160px;min-width:0}
+.invite-options select,.invite-options input{width:100%;max-width:100%;min-width:0}
+.win{color:#3ecf8e}.loss{color:#ff7d7d}.draw{color:#e8b339}
+.notice{background:rgba(62,207,142,.18);border:1px solid #3ecf8e;border-radius:8px;padding:10px 14px;margin-bottom:14px}
+.notice:empty{display:none}
+.notice a{color:var(--paper);font-weight:700}
+.waiting{border:1px solid var(--gold);border-radius:8px;padding:9px 12px;background:rgba(245,208,66,.12)}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header class="top">
+    <div class="sitebar" id="siteBar"></div>
+  </header>
+
+  <section class="panel" id="needLogin" hidden>
+    <h2>Gegen andere spielen</h2>
+    <p>Dafür brauchst du einen Namen – als Gast oder mit Konto.</p>
+    <a class="btn primary" id="loginLink" href="/account">Als Gast spielen oder anmelden</a>
+  </section>
+
+  <div id="content" hidden>
+    <div class="notice" id="notice" role="status"></div>
+    <div class="error" id="error" role="alert"></div>
+    <div class="layout">
+      <div class="stack">
+        <section class="panel">
+          <h2>Anfragen an dich</h2>
+          <ul class="list scroll-list short" id="incoming"></ul>
+        </section>
+        <section class="panel">
+          <h2>Deine laufenden Partien</h2>
+          <ul class="list scroll-list short" id="active"></ul>
+        </section>
+        <section class="panel">
+          <h2>Deine offene Anfrage</h2>
+          <ul class="list" id="outgoing"></ul>
+        </section>
+        <section class="panel">
+          <h2>Zuletzt beendet</h2>
+          <ul class="list scroll-list short" id="ended"></ul>
+        </section>
+      </div>
+
+      <section class="panel">
+        <h2>Jemanden einladen</h2>
+        <div class="invite-options">
+          <label class="field">Spieltyp <select id="game"></select></label>
+          <label class="field">Deine Farbe
+            <select id="color">
+              <option value="r">Zufall</option>
+              <option value="w">Weiß</option>
+              <option value="b">Schwarz</option>
+            </select>
+          </label>
+          <label class="field">Spieler suchen <input type="text" id="search" maxlength="20" placeholder="Name"></label>
+        </div>
+        <p class="hint"><a id="preview" href="/play" style="color:inherit">Spielregeln ansehen und ausprobieren</a></p>
+        <p class="waiting" id="waiting" role="status" hidden></p>
+        <div class="scroll-x scroll-list tall"><table>
+          <thead><tr><th>Spieler (nach Elo)</th><th>Elo</th><th>S / N / R</th><th></th></tr></thead>
+          <tbody id="players"></tbody>
+        </table></div>
+        <p class="hint">● grün: gerade auf der Seite. Elo startet bei 1000; gewertet werden alle Partien gegeneinander – nur nicht die mit Gästen.</p>
+      </section>
+    </div>
+  </div>
+</div>
+
+<script src="/static/config.js"></script>
+<script src="/static/lang-en.js"></script>
+<script src="/static/i18n.js"></script>
+<script src="/static/site.js"></script>
+<script src="/static/levy.js"></script>
+<script>
+'use strict';
+const $ = id => document.getElementById(id);
+const node = Site.node;
+const COLOR = { w:t('Weiß'), b:t('Schwarz'), r:t('zufällige Farbe') };
+
+let players = [];
+let openInvite = null;     // meine offene Anfrage - es gibt immer hoechstens eine
+let knownMatches = null;   // um eine angenommene Einladung zu melden
+let lastOverview = '';
+const invited = new Set(); // Mitspieler, die ich in dieser Sitzung eingeladen habe
+
+function button(text, className, action){
+  const b = node('button', text, 'btn small ' + (className || ''));
+  b.type = 'button';
+  b.addEventListener('click', async () => {
+    b.disabled = true;
+    $('error').textContent = '';
+    try{ await action(); }
+    catch(e){ $('error').textContent = e.message; }
+    b.disabled = false;
+    loadOverview(true);
+  });
+  return b;
+}
+
+function fillList(id, rows, empty, build){
+  const list = $(id);
+  list.textContent = '';
+  if (!rows.length) list.appendChild(node('li', empty, 'sub'));
+  for (const row of rows) list.appendChild(build(row));
+}
+
+function entry(title, sub, ...actions){
+  const li = node('li');
+  const text = node('div', undefined, 'text');
+  text.append(node('div', title), node('div', sub, 'sub'));
+  const buttons = node('div', undefined, 'row');
+  buttons.append(...actions);
+  li.append(text, buttons);
+  return li;
+}
+
+function link(href, text, className){
+  const a = node('a', text, 'btn small ' + (className || ''));
+  a.href = href;
+  return a;
+}
+
+function renderOverview(data){
+  fillList('incoming', data.incoming, t('Keine Anfragen.'), i => {
+    const yours = i.from_color === 'r' ? t('zufällige Farben') : t('du bekommst {color}', { color:COLOR[i.from_color === 'w' ? 'b' : 'w'] });
+    const actions = [
+      button(t('Annehmen'), 'primary', async () => {
+        const result = await Site.request('/api/invites/' + i.id + '/accept', {});
+        location.href = '/match?id=' + result.match_id;
+      }),
+      button(t('Ablehnen'), '', () => Site.request('/api/invites/' + i.id + '/decline', {}))
+    ];
+    if (i.variant_id) actions.push(link('/variants?id=' + i.variant_id, t('Regeln')));
+    const li = entry(t('{name} ({rating}) lädt dich ein: {game}', { name:i.name, rating:i.rating, game:I18N.gameName(i.game) }),
+                     yours, ...actions);
+    li.classList.add('attention');
+    return li;
+  });
+
+  const waiting = data.outgoing[0] || null;
+  if ((waiting && waiting.id) !== (openInvite && openInvite.id)){
+    openInvite = waiting;
+    renderPlayers();   // Einladen-Knoepfe sperren oder freigeben
+  }
+  $('waiting').hidden = !waiting;
+  $('waiting').textContent = waiting ? t('Deine Anfrage an {name} ({game}) ist noch offen. Du kannst immer nur eine gleichzeitig schicken – zieh sie unter „Deine offene Anfrage“ zurück, um jemand anderen einzuladen.',
+    { name:waiting.name, game:I18N.gameName(waiting.game) }) : '';
+
+  fillList('outgoing', data.outgoing, t('Keine offene Anfrage.'), i =>
+    entry(t('An {name} ({rating}): {game}', { name:i.name, rating:i.rating, game:I18N.gameName(i.game) }),
+          t('wartet auf Antwort') + ' · ' + COLOR[i.from_color],
+          button(t('Zurückziehen'), '', () => Site.request('/api/invites/' + i.id + '/cancel', {}))));
+
+  fillList('active', data.active, t('Keine laufenden Partien.'), m => {
+    const li = entry(t('{game} gegen {opponent}', { game:I18N.gameName(m.game), opponent:m.opponent }) + ' (' + m.opponent_rating + ')',
+                     t('du spielst {color}', { color:COLOR[m.color] }) + ' · ' +
+                       (m.my_turn ? t('DU BIST DRAN') : t('wartet auf {name}', { name:m.opponent })),
+                     link('/match?id=' + m.id, t('Öffnen'), m.my_turn ? 'primary' : ''));
+    if (m.my_turn) li.classList.add('attention');
+    return li;
+  });
+
+  fillList('ended', data.ended, t('Noch keine beendeten Partien.'), m => {
+    let result = t('Abgebrochen (nicht gewertet)'), kind = '';
+    if (m.status === 'finished'){
+      kind = !m.winner ? 'draw' : m.winner === m.color ? 'win' : 'loss';
+      result = { win:t('Gewonnen'), loss:t('Verloren'), draw:t('Remis') }[kind] + ' · ' + Site.reason(m.reason) +
+               ' · Elo ' + (m.delta >= 0 ? '+' : '') + m.delta;
+    }
+    const li = entry(t('{game} gegen {opponent}', { game:I18N.gameName(m.game), opponent:m.opponent }), result,
+                     link('/match?id=' + m.id, t('Ansehen')));
+    if (kind) li.querySelector('.sub').classList.add(kind);
+    return li;
+  });
+}
+
+// Hat jemand eine meiner Einladungen angenommen, waehrend ich hier bin?
+function announce(data){
+  const ids = new Set(data.active.map(m => m.id));
+  if (knownMatches){
+    const fresh = data.active.find(m => !knownMatches.has(m.id) && invited.has(m.opponent));
+    if (fresh){
+      $('notice').textContent = t('{name} hat angenommen!', { name:fresh.opponent }) + ' ';
+      const a = node('a', t('Zur Partie'));
+      a.href = '/match?id=' + fresh.id;
+      $('notice').appendChild(a);
+    }
+  }
+  knownMatches = ids;
+}
+
+async function loadOverview(force){
+  try{
+    const data = await Site.request('/api/overview');
+    const text = JSON.stringify([data.incoming, data.outgoing, data.active, data.ended]);
+    if (force || text !== lastOverview){     // sonst bleiben die Knoepfe stehen
+      announce(data);
+      renderOverview(data);
+      lastOverview = text;
+    }
+  }catch(e){
+    if (e.status === 401) location.href = Site.loginUrl();
+    else $('error').textContent = e.message;
+  }
+}
+
+function renderPlayers(){
+  const body = $('players');
+  const wanted = $('search').value.trim().toLowerCase();
+  body.textContent = '';
+  const shown = players.filter(p => p.name.toLowerCase().includes(wanted));
+  for (const p of shown){
+    const tr = node('tr');
+    const name = node('td');
+    const dot = node('span', undefined, 'dot' + (p.online ? ' online' : ''));
+    dot.title = p.online ? t('gerade online') : t('nicht online');
+    name.append(dot, node('span', p.name + (p.guest ? ' (' + t('Gast') + ')' : '')));
+    const invite = button(t('Einladen'), 'primary', async () => {
+      await Site.request('/api/invites', { to:p.id, variant_id:+$('game').value, color:$('color').value });
+      invited.add(p.name);
+      $('notice').textContent = t('Einladung an {name} gesendet ({game}).',
+        { name:p.name, game:$('game').selectedOptions[0].textContent });
+    });
+    if (openInvite){
+      invite.disabled = true;
+      invite.title = t('Du hast schon eine offene Anfrage.');
+    }
+    const cell = node('td');
+    cell.appendChild(invite);
+    tr.append(name, node('td', p.guest ? '–' : p.rating), node('td', p.guest ? '–' : p.wins + ' / ' + p.losses + ' / ' + p.draws), cell);
+    body.appendChild(tr);
+  }
+  if (!shown.length){
+    const tr = node('tr');
+    const td = node('td', players.length ? t('Kein Spieler mit diesem Namen.') : t('Noch hat sich sonst niemand registriert.'));
+    td.colSpan = 4;
+    tr.appendChild(td);
+    body.appendChild(tr);
+  }
+}
+
+let lastPlayers = '';
+async function loadPlayers(){
+  try{
+    const data = await Site.request('/api/players');
+    const text = JSON.stringify(data.players);
+    if (text !== lastPlayers){ players = data.players; lastPlayers = text; renderPlayers(); }
+  }catch(e){}
+}
+
+async function loadGames(){
+  const data = await Site.request('/api/variants');
+  const select = $('game');
+  for (const v of data.variants){
+    const option = node('option', v.builtin ? I18N.gameName(v.name)
+      : v.name + ' (' + v.width + '×' + v.height + (v.original ? ', Original' : v.owner ? ', ' + t('von {owner}', { owner:v.owner }) : '') + ')');
+    option.value = v.id;
+    if (v.name === '10x10 Chess') select.prepend(option);   // das 10x10 zuerst
+    else select.appendChild(option);
+  }
+  const wanted = new URLSearchParams(location.search).get('game');
+  const standard = data.variants.find(v => v.builtin);
+  const tenByTen = data.variants.find(v => v.name === '10x10 Chess');
+  select.value = data.variants.some(v => String(v.id) === wanted) ? wanted : (tenByTen || standard).id;
+  const preview = () => { $('preview').href = '/play?id=' + select.value; };
+  select.addEventListener('change', preview);
+  preview();
+}
+
+$('search').addEventListener('input', renderPlayers);
+
+(async function start(){
+  await Site.ready;
+  if (!Site.user){
+    $('loginLink').href = Site.loginUrl();
+    $('needLogin').hidden = false;
+    return;
+  }
+  $('content').hidden = false;
+  try{ await loadGames(); }
+  catch(e){ $('error').textContent = e.message; }
+  await Promise.all([loadOverview(true), loadPlayers()]);
+  setInterval(() => { if (!document.hidden) loadOverview(false); }, 3000);
+  setInterval(() => { if (!document.hidden) loadPlayers(); }, 12000);
+})();
+</script>
+</body>
+</html>

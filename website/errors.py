@@ -1,0 +1,10 @@
+"""Fehler, deren Meldung der Besucher lesen darf."""
+
+from __future__ import annotations
+
+
+class ApiError(Exception):
+    def __init__(self, status: int, message: str, code: str = ""):
+        super().__init__(message)
+        self.status = status
+        self.code = code  # maschinenlesbar, z. B. "full": die Seite bietet dann die Warteliste an

@@ -1,0 +1,370 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<link rel="icon" href="/favicon.ico?v=2" sizes="32x32">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ToMateTo – Engine-Duelle</title>
+<link rel="stylesheet" href="/static/common.css">
+<link rel="stylesheet" href="/static/site.css">
+<style>
+.top .sitebar{flex:1 1 320px}
+.layout{display:flex;flex-wrap:wrap;gap:22px;align-items:flex-start}
+aside{flex:1 1 300px;min-width:min(100%,280px);max-width:480px;display:flex;flex-direction:column;gap:14px}
+#status{background:var(--panel);border-radius:8px;padding:12px 14px;font-size:1.05rem}
+#status.over{background:var(--tomato);color:#fff}
+#matchup p{margin:3px 0}
+#matchup .sub{color:var(--muted);font-size:.92rem}
+#history{max-height:220px;overflow:auto;font:.9rem/1.7 ui-monospace,Menlo,Consolas,monospace;color:var(--muted)}
+select{padding:6px 8px;border-radius:8px;max-width:100%}
+.setup label{display:flex;flex-direction:column;gap:4px;margin:8px 0}
+.tempo{display:flex;align-items:center;gap:8px}
+#older a{display:block;color:var(--paper);padding:6px 0;border-bottom:1px solid var(--line);text-decoration:none}
+#older a small{display:block;color:var(--muted)}
+#older a:hover{background:var(--panel)}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header class="top">
+    <div class="sitebar" id="siteBar"></div>
+  </header>
+  <div class="error" id="error" role="alert"></div>
+
+  <div class="layout">
+    <div class="board-side" id="boardSide" hidden>
+      <div class="board-box">
+        <div class="board" id="board" role="grid" aria-label="Spielbrett"></div>
+        <div id="chooser" role="dialog" aria-label="Zug wählen" hidden>
+          <div class="box"><div id="chooserTitle"></div><div class="choices" id="choices"></div></div>
+        </div>
+      </div>
+      <div id="review"></div>
+      <section class="rate-card" id="rateCard" hidden></section>
+    </div>
+
+    <aside id="side" hidden>
+      <h2 id="title">Engine-Duell</h2>
+      <section class="panel" id="matchup" hidden>
+        <p id="whiteName"></p>
+        <p id="blackName"></p>
+        <p class="sub" id="opening" hidden></p>
+        <p class="sub" id="moveInfo" hidden></p>
+      </section>
+      <div id="status" aria-live="polite" hidden></div>
+
+      <div class="row" id="controls" hidden>
+        <button type="button" class="btn primary" id="pause">Pause</button>
+        <label class="tempo">Pause zwischen den Zügen <select id="tempo"></select></label>
+        <button type="button" class="btn small" id="flip">Brett drehen</button>
+        <button type="button" class="btn small" id="stop">Duell beenden</button>
+        <a class="btn small" id="analyse" hidden>Analysieren</a>
+        <button type="button" class="btn" id="again">Neues Duell</button>
+      </div>
+
+      <section class="panel setup" id="setup" hidden>
+        <h2>Neues Duell</h2>
+        <label>Art
+          <select id="kind"><option value="chess">Schach</option><option value="variant">Custom Game</option></select>
+        </label>
+        <label id="gameLabel" hidden>Spiel <select id="game"></select></label>
+        <label>Weiß <select id="white"></select></label>
+        <label>Schwarz <select id="black"></select></label>
+        <label>Pause zwischen den Zügen <select id="delay"></select></label>
+        <p class="hint" id="chanceHint"></p>
+        <p class="hint">Der Computer rechnet nur, während du zuschaust.</p>
+        <button type="button" class="btn primary" id="start">Duell starten</button>
+      </section>
+
+      <section class="panel" id="historyPanel" hidden>
+        <h2>Züge</h2>
+        <div id="history"></div>
+      </section>
+      <section class="panel" id="olderPanel" hidden>
+        <h2>Frühere Duelle</h2>
+        <div id="older"></div>
+      </section>
+    </aside>
+  </div>
+</div>
+
+<script src="/static/config.js"></script>
+<script src="/static/lang-en.js"></script>
+<script src="/static/i18n.js"></script>
+<script src="/static/pieces.js"></script>
+<script src="/static/pieceinfo.js"></script>
+<script src="/static/board.js"></script>
+<script src="/static/review.js"></script>
+<script src="/static/site.js"></script>
+<script src="/static/levy.js"></script>
+<script src="/static/engine-view.js"></script>
+<script>
+'use strict';
+const $ = id => document.getElementById(id);
+const wanted = +new URLSearchParams(location.search).get('duel') || 0;
+let duel = null;        // das gezeigte Duell
+let ratedFor = 0;       // fuer dieses Duell steht der Bewertungskasten schon da
+const WATCHED_PLIES = 12; // so viele Halbzuege braucht der Server (ratings.py)
+let options = null;     // Engines, Spiele, Tempo
+let due = 0;            // ab dann darf der naechste Zug geholt werden
+let stepping = false;   // eine Zug-Anfrage laeuft
+let paused = false;
+let busy = false;       // der Server hatte gerade keinen freien Rechenplatz
+let lost = 0;           // so oft hintereinander kam keine Antwort an
+const ANSWER_MS = 45000; // laenger als jeder Zug rechnet
+
+const board = VariantBoard({
+  board:$('board'), chooser:$('chooser'), chooserTitle:$('chooserTitle'), choices:$('choices'),
+  info:null, onMove: () => {}
+});
+const review = GameReview({
+  bar:$('review'),
+  load: ply => Site.request('/api/duels/' + duel.id + '/at/' + ply),
+  show: past => draw(past.state, past.last),
+  live: () => draw(duel.state, duel.last)
+});
+const definition = () => I18N.definition(duel.definition, duel.definition.name);
+function draw(state, last){ board.show(definition(), state, { last, mine:null }); }
+
+const running = () => !!duel && duel.status === 'active';
+
+function show(data){
+  const first = !duel || duel.id !== data.id;
+  duel = data;
+  busy = !!data.busy;
+  due = performance.now() + data.wait * 1000;
+  if (first){
+    paused = false;
+    board.setFlipped(false);
+    $('tempo').value = String(data.delay);
+    history.replaceState(null, '', '/duels?duel=' + data.id);
+  }
+  $('boardSide').hidden = false;
+  if (!review.viewing()) draw(duel.state, duel.last);
+  review.update(duel.ply);
+  if (first){ $('rateCard').hidden = true; ratedFor = 0; }
+  if (duel.variant_id && duel.ply >= WATCHED_PLIES && ratedFor !== duel.id){
+    ratedFor = duel.id;
+    Site.rateCard($('rateCard'), duel.variant_id);
+  }
+  render();
+}
+
+function render(){
+  const active = running();
+  $('matchup').hidden = $('controls').hidden = $('historyPanel').hidden = !duel;
+  if (duel){
+    const name = side => I18N.server(side);
+    $('title').textContent = t('Engine-Duell: {game}', { game: duel.chess ? t('Schach') : duel.title });
+    $('whiteName').textContent = t('Weiß: {name}', { name: name(duel.white) });
+    $('blackName').textContent = t('Schwarz: {name}', { name: name(duel.black) });
+    $('opening').hidden = !duel.opening;
+    $('opening').textContent = t('Eröffnung: {name}', { name: I18N.server(duel.opening) });
+    const info = duel.info;
+    $('moveInfo').hidden = !info;
+    if (info){
+      const parts = [];
+      if (info.book) parts.push(t('Zug aus der Eröffnung'));
+      if (info.score) parts.push(t('Bewertung (aus Sicht von Weiß): {score}', { score: EngineView.score(info.score) }));
+      if (info.depth) parts.push(t('Suchtiefe {depth}', { depth: info.depth }));
+      $('moveInfo').textContent = parts.join(' · ');
+      $('moveInfo').hidden = !parts.length;
+    }
+    $('pause').hidden = $('stop').hidden = $('tempo').parentElement.hidden = !active;
+    $('pause').textContent = paused ? t('Weiter') : t('Pause');
+    const analysis = Site.status && Site.status.features && Site.status.features.analysis;
+    $('analyse').hidden = !analysis || !duel.ply;
+    $('analyse').href = '/analyse?source=duel&id=' + duel.id;
+    const box = $('history');
+    if (!duel.history.length) box.textContent = t('Noch keine Züge.');
+    else if (box.dataset.shown !== duel.id + ':' + duel.history.length){
+      box.dataset.shown = duel.id + ':' + duel.history.length;
+      clickableMoves(box, duel.history.map(entry => I18N.moveText(entry, duel.definition.name)), review);
+    }
+  }
+  renderStatus();
+}
+
+function renderStatus(){
+  const element = $('status');
+  element.hidden = !duel;
+  if (!duel) return;
+  let text, over = false;
+  if (!running()){
+    text = duel.status === 'finished' ? EngineView.result(duel.winner, duel.reason) : t('Duell beendet.');
+    over = duel.status === 'finished';
+  } else if (stepping){
+    text = t('Die Engine denkt …');
+  } else if (review.viewing()){
+    text = t('Rückblick – das Duell wartet.');
+  } else if (paused){
+    text = t('Pausiert.');
+  } else if (busy){
+    text = t('Gerade rechnen andere – gleich geht es weiter.');
+  } else {
+    text = t('Nächster Zug in {n} s', { n: Math.max(0, Math.ceil((due - performance.now()) / 1000)) });
+  }
+  if (element.textContent !== text) element.textContent = text;
+  element.className = over ? 'over' : '';
+}
+
+// Haengt eine Anfrage (Verbindung ohne Antwort), nicht ewig warten
+function inTime(promise){
+  let timer;
+  const late = new Promise((_, reject) => { timer = setTimeout(() => reject(new Error(t('Server nicht erreichbar.'))), ANSWER_MS); });
+  return Promise.race([promise, late]).finally(() => clearTimeout(timer));
+}
+
+async function step(){
+  const asked = duel.id;
+  stepping = true;
+  renderStatus();
+  try{
+    const data = await inTime(Site.request('/api/duels/' + asked + '/step',
+      { ply: duel.ply, delay: Number($('tempo').value) }));
+    if (lost) $('error').textContent = '';
+    lost = 0;
+    if (duel.id === asked) show(data);
+  }catch(e){
+    // Ohne Antwort des Servers (Verbindung kurz weg, schwaches WLAN, Neustart)
+    // selbst weiterversuchen; eine Fehlermeldung des Servers haelt an.
+    if (!e.status && ++lost <= 6){
+      const seconds = Math.min(30, 5 * lost);
+      $('error').textContent = t('Verbindung unterbrochen – neuer Versuch in {n} s.', { n: seconds });
+      due = performance.now() + seconds * 1000;
+    } else {
+      $('error').textContent = e.message;
+      paused = true;
+      lost = 0;
+    }
+  }
+  stepping = false;
+  render();
+}
+
+// Der Takt: zaehlt herunter und holt den naechsten Zug, wenn die Pause um ist
+setInterval(() => {
+  if (!running()) return;
+  renderStatus();
+  if (!stepping && !paused && !review.viewing() && !document.hidden && performance.now() >= due) step();
+}, 200);
+
+/* ---------------- neues Duell ---------------- */
+function fill(select, entries, chosen){
+  select.textContent = '';
+  for (const [value, label, off] of entries){
+    const option = new Option(label, value);
+    option.disabled = !!off;
+    select.appendChild(option);
+  }
+  if (chosen !== undefined) select.value = String(chosen);
+}
+
+function fillSides(){
+  const chess = $('kind').value === 'chess';
+  $('gameLabel').hidden = chess;
+  $('chanceHint').textContent = chess
+    ? t('Jedes Duell beginnt mit einer zufälligen bekannten Eröffnung. NNUE spielt ab und zu einen fast gleich guten Zug. Die klassische Engine kennt keine Alternativen – bei ihr sorgt nur die Eröffnung für Abwechslung.')
+    : t('Die Stufe „Stark“ spielt ab und zu einen fast gleich guten Zug, damit nicht jede Partie gleich verläuft. Die anderen Stufen wählen ohnehin mit etwas Zufall.');
+  if (chess){
+    const engines = options.engines.map(e => [e.id, e.name]);
+    const active = options.engines.find(e => e.active) || options.engines[0];
+    const other = options.engines.find(e => e !== active) || active;
+    fill($('white'), engines, active && active.id);
+    fill($('black'), engines, other && other.id);
+  } else {
+    const game = options.games.find(g => String(g.id) === $('game').value);
+    const sides = options.sides.map(s => [s.id, I18N.server(s.name), s.id === 'regeln' && !(game && game.trained)]);
+    fill($('white'), sides, 'stark');
+    fill($('black'), sides, game && game.trained ? 'regeln' : 'stark');
+  }
+  $('start').disabled = chess ? !options.engines.length : !options.games.length;
+}
+
+function prepareSetup(){
+  const seconds = value => [String(value), t('{n} Sekunden', { n: I18N.number(value, 0) })];
+  fill($('delay'), options.delays.map(seconds), options.default_delay);
+  fill($('tempo'), options.delays.map(seconds), options.default_delay);
+  fill($('game'), options.games.map(g => [String(g.id), g.name + (g.trained ? ' – ' + t('trainiert') : '')]));
+  fillSides();
+}
+
+function showOlder(){
+  const box = $('older');
+  box.textContent = '';
+  const entries = options.duels.filter(d => !duel || d.id !== duel.id).slice(0, 8);
+  $('olderPanel').hidden = !entries.length;
+  for (const entry of entries){
+    const link = Site.node('a');
+    link.href = '/duels?duel=' + entry.id;
+    link.append((entry.chess ? t('Schach') : entry.title) + ': ' + I18N.server(entry.white) + ' – ' + I18N.server(entry.black));
+    link.append(Site.node('small', (entry.status === 'finished' ? EngineView.result(entry.winner, entry.reason) : t('Duell beendet.')) +
+      ' · ' + t('{n} Halbzüge', { n: entry.ply })));
+    box.appendChild(link);
+  }
+}
+
+$('kind').addEventListener('change', fillSides);
+$('game').addEventListener('change', fillSides);
+$('start').addEventListener('click', async () => {
+  $('error').textContent = '';
+  $('start').disabled = true;
+  const chess = $('kind').value === 'chess';
+  const body = { kind: $('kind').value, white: $('white').value, black: $('black').value, delay: Number($('delay').value) };
+  if (!chess) body.variant_id = Number($('game').value);
+  try{
+    const created = await Site.request('/api/duels', body);
+    $('setup').hidden = true;
+    options = await Site.request('/api/duels');
+    show(created);
+    showOlder();
+    Levy.event('start');
+  }catch(e){ $('error').textContent = e.message; }
+  $('start').disabled = false;
+});
+$('pause').addEventListener('click', () => {
+  paused = !paused;
+  $('error').textContent = '';
+  if (!paused) due = Math.max(due, performance.now() + 1000);
+  render();
+});
+$('tempo').addEventListener('change', () => {
+  // gilt sofort: ein kuerzeres Tempo zaehlt ab dem letzten Zug
+  if (running()) due = Math.min(due, performance.now() + Number($('tempo').value) * 1000);
+});
+$('flip').addEventListener('click', () => board.flip());
+// Beenden erst beim zweiten Klick
+$('stop').addEventListener('click', async () => {
+  const button = $('stop');
+  if (button.dataset.armed !== '1'){
+    button.dataset.armed = '1';
+    button.textContent = t('Wirklich beenden?');
+    setTimeout(() => { button.dataset.armed = ''; button.textContent = t('Duell beenden'); }, 4000);
+    return;
+  }
+  button.dataset.armed = '';
+  button.textContent = t('Duell beenden');
+  try{ show(await Site.request('/api/duels/' + duel.id + '/stop', {})); }
+  catch(e){ $('error').textContent = e.message; }
+});
+$('again').addEventListener('click', () => { $('setup').hidden = false; $('setup').scrollIntoView({ block:'nearest' }); });
+
+(async function start(){
+  await Site.ready;
+  if (!Site.user){ location.href = Site.loginUrl(); return; }
+  try{
+    options = await Site.request('/api/duels');
+  }catch(e){ $('error').textContent = e.message; return; }
+  $('side').hidden = false;
+  prepareSetup();
+  const open = wanted || options.current;
+  if (open){
+    try{ show(await Site.request('/api/duels/' + open)); }
+    catch(e){ $('error').textContent = e.message; }
+  }
+  $('setup').hidden = !!duel && running();
+  showOlder();
+})();
+</script>
+</body>
+</html>

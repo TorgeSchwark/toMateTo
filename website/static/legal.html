@@ -1,0 +1,50 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<link rel="icon" href="/favicon.ico?v=2" sizes="32x32">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ToMateTo – Impressum und Datenschutz</title>
+<link rel="stylesheet" href="/static/common.css">
+<link rel="stylesheet" href="/static/site.css">
+<style>
+.top .sitebar{flex:1 1 320px}
+.legal{max-width:760px}
+/* der Betreiber schreibt reinen Text: Zeilenumbrueche bleiben erhalten */
+.legal .text{white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.55}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header class="top">
+    <div class="sitebar" id="siteBar"></div>
+  </header>
+  <section class="panel legal">
+    <h2 id="heading"></h2>
+    <div class="text" id="text"></div>
+    <p class="hint" id="language" hidden>Diesen Text gibt es nur auf Deutsch.</p>
+  </section>
+</div>
+
+<script src="/static/config.js"></script>
+<script src="/static/lang-en.js"></script>
+<script src="/static/i18n.js"></script>
+<script src="/static/site.js"></script>
+<script src="/static/levy.js"></script>
+<script>
+'use strict';
+(async () => {
+  const privacy = location.pathname === '/datenschutz';
+  const title = privacy ? t('Datenschutz') : t('Impressum');
+  document.getElementById('heading').textContent = title;
+  document.title = 'ToMateTo – ' + title;
+  document.getElementById('language').hidden = I18N.lang === 'de';
+  try{
+    const texts = await Site.request('/api/legal');
+    document.getElementById('text').textContent =
+      (privacy ? texts.privacy : texts.impressum) || t('Hier hat der Betreiber noch nichts eingetragen.');
+  }catch(e){ document.getElementById('text').textContent = e.message; }
+})();
+</script>
+</body>
+</html>

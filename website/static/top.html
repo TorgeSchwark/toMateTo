@@ -1,0 +1,163 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<link rel="icon" href="/favicon.ico?v=2" sizes="32x32">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ToMateTo – Schach 2.0</title>
+<link rel="stylesheet" href="/static/common.css">
+<link rel="stylesheet" href="/static/site.css">
+<style>
+.top .sitebar{flex:1 1 320px}
+.lead{max-width:62ch;margin:0 0 18px;color:var(--muted);font-size:1.05rem;line-height:1.55}
+#podium{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),1fr));gap:16px;margin:0 0 26px;padding:0;list-style:none}
+#podium li{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:16px;display:flex;flex-direction:column;gap:8px}
+#podium li.first{border-color:var(--gold);background:rgba(245,208,66,.1)}
+#podium li.free{border-style:dashed;color:var(--muted);justify-content:center;min-height:180px;text-align:center}
+.place{font:700 .8rem system-ui,sans-serif;letter-spacing:.08em;text-transform:uppercase;color:var(--gold)}
+#podium h3{margin:0;color:var(--paper);font-size:1.35rem}
+.meta{color:var(--muted);font-size:.9rem}
+.icons{display:flex;flex-wrap:wrap;gap:2px}
+.icons .icon{width:30px;height:30px}
+.big-score{font-size:1.5rem;font-weight:700}
+.section{margin-bottom:22px}
+td .btn{white-space:nowrap}
+tr.ranked td:first-child{font-weight:700;color:var(--gold)}
+ul.rules{margin:6px 0;padding-left:20px;line-height:1.6;max-width:80ch}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header class="top">
+    <div class="sitebar" id="siteBar"></div>
+  </header>
+  <div class="error" id="error" role="alert"></div>
+
+  <h2>Schach 2.0: Welches Spiel wird es?</h2>
+  <p class="lead">Erfinde ein Spiel, spiel die Spiele der anderen und gib ihnen Sterne. Die drei besten stehen
+    hier – für sie werden über Nacht eigene Computergegner trainiert.</p>
+
+  <ol id="podium" aria-label="Die Top 3"></ol>
+
+  <section class="panel section">
+    <h2>Alle Spiele</h2>
+    <div class="scroll-x"><table>
+      <thead><tr><th>Platz</th><th>Spiel</th><th>Von</th><th>Brett</th><th>Wert</th><th>Stimmen</th><th>Ø Sterne</th><th></th></tr></thead>
+      <tbody id="ranking"></tbody>
+    </table></div>
+    <p class="hint" id="empty" hidden>Noch keine Custom Games. <a href="/editor" style="color:inherit">Erfinde das erste.</a></p>
+  </section>
+
+  <section class="panel section">
+    <h2>So wird gezählt</h2>
+    <ul class="rules" id="rules"></ul>
+  </section>
+</div>
+
+<script src="/static/config.js"></script>
+<script src="/static/lang-en.js"></script>
+<script src="/static/i18n.js"></script>
+<script src="/static/pieces.js"></script>
+<script src="/static/site.js"></script>
+<script src="/static/levy.js"></script>
+<script>
+'use strict';
+const $ = id => document.getElementById(id);
+const comma = value => I18N.number(value);
+let mine = new Map();   // Spielnummer -> eigene Stimme und ob man bewerten darf
+
+function link(href, text, className){
+  const a = Site.node('a', text, className);
+  a.href = href;
+  return a;
+}
+
+function card(game, place){
+  const li = Site.node('li', undefined, place === 1 ? 'first' : '');
+  li.appendChild(Site.node('div', t('Platz {rank}', { rank:place }), 'place'));
+  li.appendChild(Site.node('h3', game.name));
+  li.appendChild(Site.node('div', (game.original ? 'Original · ' : game.owner ? t('von {owner}', { owner:game.owner }) + ' · ' : '') + game.width + '×' + game.height, 'meta'));
+  const icons = Site.node('div', undefined, 'icons');
+  for (const piece of game.pieces){
+    const icon = Site.node('span', undefined, 'icon');
+    icon.title = piece.name;
+    icon.innerHTML = pieceSVG(piece.image, 'w');
+    icons.appendChild(icon);
+  }
+  li.appendChild(icons);
+  li.appendChild(Site.node('div', '★ ' + comma(game.score), 'big-score'));
+  li.appendChild(Site.node('div', (game.votes === 1 ? t('1 Stimme') : t('{n} Stimmen', { n:game.votes })) +
+    ' · ' + t('Durchschnitt {average} Sterne', { average:comma(game.average) }), 'meta'));
+  const buttons = Site.node('div', undefined, 'row');
+  buttons.append(link('/computer?game=' + game.id, t('Gegen den Computer'), 'btn primary small'),
+                 link('/variants?id=' + game.id, t('Ansehen und ausprobieren'), 'btn small'));
+  li.appendChild(buttons);
+  const rating = mine.get(game.id);
+  if (rating) li.appendChild(Site.ratingBox(game.id, rating, () => load()));
+  return li;
+}
+
+function render(data){
+  const podium = $('podium');
+  podium.textContent = '';
+  const ranked = data.games.filter(g => g.rank !== null);
+  for (let place = 1; place <= data.rules.top_count; place++){
+    if (ranked[place - 1]) podium.appendChild(card(ranked[place - 1], place));
+    else podium.appendChild(Site.node('li', t('Platz {rank} ist noch frei. Er braucht mindestens {votes} zählende Stimmen.',
+      { rank:place, votes:data.rules.min_votes_top }), 'free'));
+  }
+  const body = $('ranking');
+  body.textContent = '';
+  for (const game of data.games){
+    const tr = Site.node('tr', undefined, game.rank !== null ? 'ranked' : '');
+    const cell = content => {
+      const td = Site.node('td');
+      if (content instanceof Node) td.appendChild(content);
+      else td.textContent = content;
+      tr.appendChild(td);
+    };
+    cell(game.rank !== null ? String(game.rank) : '–');
+    const title = link('/variants?id=' + game.id, game.name);
+    title.style.color = 'inherit';
+    cell(title);
+    cell(game.original ? 'Original' : game.owner || '–');
+    cell(game.width + '×' + game.height);
+    cell(game.votes ? comma(game.score) : '–');
+    cell(game.votes + (game.pending ? ' ' + t('(+{n} wartend)', { n:game.pending }) : ''));
+    cell(game.average === null ? '–' : comma(game.average));
+    cell(link('/computer?game=' + game.id, t('Spielen'), 'btn small'));
+    body.appendChild(tr);
+  }
+  $('empty').hidden = data.games.length > 0;
+
+  const r = data.rules;
+  const wait = r.vote_age >= 3600 ? t('{n} Stunden', { n:Math.round(r.vote_age / 3600) })
+                                  : t('{n} Minuten', { n:Math.round(r.vote_age / 60) });
+  const rules = [
+    t('Je Konto und Spiel eine Stimme von 1 bis 5 Sternen. Man kann sie ändern oder zurücknehmen.'),
+    t('Die eigenen Custom Games bewertet man nicht. Standardschach steht außer Konkurrenz.'),
+    t('Bewerten darf nur, wer das Spiel gespielt hat: eine Partie gegen den Computer oder einen Mitspieler mit mindestens {own} eigenen Zügen, oder eine zu Ende gespielte Partie (Matt, Patt …) mit mindestens {finished} eigenen Zügen. „Allein ausprobieren“ zählt nicht.',
+      { own:r.min_own_moves, finished:r.min_moves_finished }),
+    r.vote_age ? t('Eine Stimme zählt erst, wenn das Konto {wait} alt ist.', { wait }) : t('Stimmen zählen sofort.'),
+    t('Der Wert ist ein gedämpfter Durchschnitt: Zu den echten Stimmen kommen {votes} gedachte Stimmen mit {stars} Sternen. Eine einzige 5-Sterne-Stimme ergibt so nur {result}.',
+      { votes:r.prior_votes, stars:comma(r.prior_stars), result:comma((5 + r.prior_votes * r.prior_stars) / (1 + r.prior_votes)) }),
+    t('In die Top {top} kommt nur ein Spiel mit mindestens {votes} zählenden Stimmen. Bei gleichem Wert zählen mehr Stimmen, danach ist das ältere Spiel vorn.',
+      { top:r.top_count, votes:r.min_votes_top })
+  ];
+  $('rules').textContent = '';
+  for (const rule of rules) $('rules').appendChild(Site.node('li', rule));
+}
+
+async function load(){
+  try{
+    const [top, list] = await Promise.all([Site.request('/api/top'), Site.request('/api/variants')]);
+    mine = new Map(list.variants.filter(v => v.rating).map(v => [v.id, v.rating]));
+    $('error').textContent = '';
+    render(top);
+  }catch(e){ $('error').textContent = e.message; }
+}
+
+Site.ready.then(load);
+</script>
+</body>
+</html>

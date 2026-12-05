@@ -1,0 +1,1264 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<link rel="icon" href="/favicon.ico?v=2" sizes="32x32">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ToMateTo – Neues Spiel erstellen</title>
+<link rel="stylesheet" href="/static/common.css">
+<link rel="stylesheet" href="/static/site.css">
+<style>
+.page-head{margin:0 0 16px}
+.page-title{font-size:1.9rem;margin:0 0 8px;letter-spacing:-.01em}
+.steps{margin:0;padding-left:1.3em;color:var(--muted);line-height:1.6;max-width:90ch}
+.steps b{color:var(--paper)}
+details.more{margin-top:12px;border-top:1px solid var(--line);padding-top:10px}
+details.more summary{cursor:pointer;color:var(--muted)}
+details.more label{margin-top:10px}
+.layout{display:grid;grid-template-columns:minmax(250px,300px) minmax(0,1fr);gap:18px;align-items:start}
+@media (max-width:820px){.layout{grid-template-columns:minmax(0,1fr)}}
+.stack{display:flex;flex-direction:column;gap:18px;min-width:0}
+.columns{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,380px),1fr));gap:18px;align-items:start}
+
+#pieceList{display:flex;flex-direction:column;gap:6px;margin:0 0 10px;padding:0 4px 0 0;list-style:none;max-height:min(50vh,420px);overflow:auto}
+#pieceList button{
+  width:100%;display:flex;align-items:center;gap:10px;text-align:left;cursor:pointer;
+  background:transparent;color:var(--paper);border:1px solid var(--line);border-radius:8px;padding:6px 10px;
+}
+#pieceList button[aria-pressed="true"]{border-color:var(--gold);background:rgba(245,208,66,.14)}
+#pieceList .name{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#pieceList .count{color:var(--muted);font-size:.85rem}
+.dim{display:flex;gap:10px;flex-wrap:wrap}
+
+#picker{display:grid;grid-template-columns:repeat(auto-fill,minmax(50px,1fr));gap:6px}
+#picker button{aspect-ratio:1;padding:5px;border-radius:8px;border:2px solid transparent;background:var(--leaf);cursor:pointer}
+#picker button[aria-pressed="true"]{border-color:var(--gold);box-shadow:0 0 0 2px var(--gold)}
+#picker button:disabled{opacity:.25;cursor:not-allowed}
+
+/* Zugfeld mit doppelter Brettgroesse: in der Mitte ein helles Feld so gross
+   wie das Spielbrett, darum ein halb so breiter verblasster Rand (8x8: 4
+   Felder, zusammen 16x16). Der Rand ist fuer weite Zuege, die man im Spiel
+   nur vom Brettrand aus machen kann.
+   100cqw = Breite des umgebenden Kastens: das Feld passt hinein. */
+.fit{container-type:inline-size;padding:6px 0;overflow-x:auto}
+#moveGrid{
+  --cell:max(13px, min(40px, calc(100cqw / var(--cols))));
+  position:relative;display:grid;grid-template-columns:repeat(var(--cols),var(--cell));grid-auto-rows:var(--cell);
+  width:max-content;margin:0 auto;user-select:none;
+}
+#boardFrame{
+  position:absolute;pointer-events:none;z-index:1;
+  left:calc(var(--bx) * var(--cell));top:calc(var(--by) * var(--cell));
+  width:calc(var(--bw) * var(--cell));height:calc(var(--bh) * var(--cell));
+  box-shadow:0 0 0 2px #fff, 0 0 12px 2px rgba(255,255,255,.35);
+}
+.mc,#blockGrid button,#startBoard .cell{touch-action:manipulation;-webkit-tap-highlight-color:transparent}
+.fit{overflow-anchor:none}
+.mc{position:relative;border:0;margin:0;padding:0;background:transparent;cursor:pointer}
+.mc::before{content:"";position:absolute;inset:0;background:var(--leaf-pale);opacity:1}
+.mc.dark::before{background:var(--leaf)}
+.mc.outer::before{opacity:.3}
+.mc:hover::after{content:"";position:absolute;inset:0;box-shadow:inset 0 0 0 2px var(--gold)}
+.mc:disabled{cursor:default}
+.mc:disabled::before{opacity:.12}
+.mc:disabled:hover::after{display:none}
+.mc.center{cursor:default}
+.mc.center::before{background:var(--gold);opacity:1}
+.mc.center:hover::after{display:none}
+.mc.slide-line::before{background:#ffe9a3}
+.mc.slide-line.outer::before{opacity:.55}
+.mc svg{position:absolute;inset:0;width:100%;height:100%}
+.mc .pc{inset:6%;width:88%;height:88%}
+.mc .mark{pointer-events:none;overflow:visible}
+.mc .mark .m{fill:var(--move)}
+.mc .mark .c{fill:none;stroke:var(--tomato);stroke-width:11}
+.mc .inf{position:absolute;right:1px;bottom:-1px;font:700 calc(var(--cell) * .42)/1 system-ui,sans-serif;color:#10200f;pointer-events:none}
+
+.tools{display:flex;flex-direction:column;gap:10px;margin-bottom:12px}
+.legend{display:flex;flex-wrap:wrap;gap:6px 18px;font-size:.88rem;color:var(--muted);margin-top:10px}
+.legend span{display:inline-flex;align-items:center;gap:6px}
+.legend svg{width:18px;height:18px;background:var(--leaf-pale);border-radius:3px}
+.legend .m{fill:var(--move)}
+.legend .c{fill:none;stroke:var(--tomato);stroke-width:11}
+#moveHint{min-height:1.4em;color:var(--gold)}
+
+/* erweiterte Regeln */
+.extend-switch{border:1px dashed var(--line);border-radius:10px;padding:10px 12px;margin-top:14px}
+#extendedBox{border-left:3px solid #0d9488;padding-left:12px;margin-top:10px}
+.change-row{display:flex;flex-wrap:wrap;gap:8px 12px;align-items:flex-end;margin:6px 0 10px}
+.change-row select{padding:6px 8px;border-radius:8px;max-width:100%}
+#blockGrid{
+  --cell:max(13px, min(34px, calc(100cqw / var(--cols))));
+  position:relative;display:grid;grid-template-columns:repeat(var(--cols),var(--cell));grid-auto-rows:var(--cell);
+  width:max-content;margin:0 auto;user-select:none;
+}
+#blockFrame{
+  position:absolute;pointer-events:none;z-index:2;
+  left:calc(var(--bx) * var(--cell));top:calc(var(--by) * var(--cell));
+  width:calc(var(--bw) * var(--cell));height:calc(var(--bh) * var(--cell));
+  box-shadow:0 0 0 2px #fff, 0 0 12px 2px rgba(255,255,255,.35);
+}
+#blockGrid button{position:relative;border:1px solid rgba(0,0,0,.25);padding:0;background:var(--leaf-pale);cursor:pointer}
+#blockGrid button.dark{background:var(--leaf)}
+#blockGrid button.outer{opacity:.45}
+#blockGrid button:disabled{opacity:.12;cursor:default}
+#blockGrid button.blk{background-image:repeating-linear-gradient(135deg,rgba(38,32,110,.85) 0 4px,transparent 4px 8px);box-shadow:inset 0 0 0 2px #4338ca}
+#blockGrid button.ward::after{content:"";position:absolute;inset:18%;border:3px solid #b45309;border-radius:50% 50% 50% 50% / 35% 35% 65% 65%;background:rgba(251,191,36,.55)}
+#blockGrid button.me{cursor:default;background:var(--gold);opacity:1}
+#blockGrid button.me svg{width:100%;height:100%}
+#blockGrid button:hover:not(.me):not(:disabled){filter:brightness(1.12)}
+.zone-key{display:inline-block;width:1.1em;height:1.1em;vertical-align:-.2em;margin-right:4px;border-radius:3px}
+.zone-key.blk{background:repeating-linear-gradient(135deg,rgba(120,110,235,.95) 0 2px,#e8eed8 2px 5px)}
+.zone-key.ward{border:2px solid #f59e0b;background:rgba(251,191,36,.6);box-sizing:border-box;border-radius:50% 50% 50% 50% / 35% 35% 65% 65%}
+#check{margin:10px 0 0;padding:0;list-style:none}
+#check li{border-radius:8px;padding:7px 10px;margin-top:6px;font-size:.95rem;border:1px solid var(--line)}
+#check li.ok{border-color:#3ecf8e}
+#check li.problem{border-color:var(--tomato);background:rgba(224,70,52,.18)}
+#check li.hint-line{border-color:var(--gold);background:rgba(245,208,66,.1)}
+
+#liveBoard{margin:0 auto}
+#liveBoard.pop{animation:pop .5s ease}
+@keyframes pop{from{transform:scale(.85);opacity:.4}to{transform:none;opacity:1}}
+#startBoard{margin:0 auto}
+#startBoard .cell{cursor:pointer}
+#startBoard .cell.blocked{cursor:not-allowed;background-image:repeating-linear-gradient(45deg,rgba(0,0,0,.28) 0 4px,transparent 4px 9px)}
+#startBoard .cell.current{box-shadow:inset 0 0 0 3px var(--gold)}
+#startBoard .cell.mirror .pc{opacity:.78}
+#startBoard .cell.taken{cursor:not-allowed;opacity:.5}
+
+.start-panel{margin-bottom:18px}
+.start-row{display:flex;flex-wrap:wrap;gap:14px 28px;align-items:center;justify-content:space-between}
+.start-row .extend-switch{flex:1 1 360px;max-width:560px;margin:0}
+.template-box{display:flex;flex-wrap:wrap;gap:8px;align-items:flex-end}
+.template-box select{padding:6px 8px;border-radius:8px;max-width:260px}
+.confirm-bar{display:flex;flex-wrap:wrap;gap:12px;align-items:center;position:sticky;bottom:10px;z-index:3;
+  border:2px solid var(--gold);background:#1f2d22}
+.confirm-bar.done{border-color:#3ecf8e}
+#pieceList .state{font:700 .8rem system-ui,sans-serif;color:var(--gold)}
+#pieceList .state.ok{color:#3ecf8e}
+
+.save-bar{display:flex;flex-wrap:wrap;gap:12px;align-items:center}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header class="top">
+    <div class="sitebar" id="siteBar"></div>
+  </header>
+
+  <div class="page-head">
+    <h2 class="page-title">Neues Spiel erstellen</h2>
+    <ol class="steps">
+      <li><b>Spielfeld:</b> Name und Größe des Bretts festlegen.</li>
+      <li><b>Figuren:</b> Mit „+ Neue Figur“ eine Figur anlegen, Bild wählen, ihre Züge ins Feld klicken, Startfelder wählen und bestätigen.</li>
+      <li><b>Speichern:</b> Der Computer lernt dein Spiel danach von selbst – du kannst sofort gegen ihn spielen.</li>
+    </ol>
+  </div>
+
+  <section class="panel start-panel">
+    <div class="start-row">
+      <div class="template-box">
+        <label class="field">Schnellstart: aus einer Vorlage beginnen <select id="template"></select></label>
+        <button type="button" class="btn small" id="loadTemplate" disabled>Vorlage laden</button>
+        <button type="button" class="btn small" id="lastDraft" hidden>Letzten Entwurf weiterbearbeiten</button>
+      </div>
+      <label class="switch extend-switch"><input type="checkbox" id="fExtended">
+        <span>Für Fortgeschrittene: Erweiterte Regeln<small>Sperr- und Abwehrfelder, Verwandlungen und das Schlagen eigener Figuren. Damit wird das Erstellen deutlich komplizierter – für das erste Spiel lieber ohne.</small></span></label>
+    </div>
+    <p class="hint" id="extendedNote" hidden></p>
+  </section>
+
+  <div class="layout">
+    <div class="stack">
+      <section class="panel">
+        <h2>1. Spielfeld</h2>
+        <label class="field">Name des Spiels
+          <input type="text" id="gameName" maxlength="40" placeholder="z. B. Drachenschach">
+        </label>
+        <h3>Größe (3 bis 20)</h3>
+        <div class="dim">
+          <label class="field">Breite <input type="number" id="width" min="3" max="20" value="8"></label>
+          <label class="field">Höhe <input type="number" id="height" min="3" max="20" value="8"></label>
+        </div>
+        <p class="hint" id="sizeNote"></p>
+        <details class="more">
+          <summary>Mehr Einstellungen</summary>
+          <label class="field">Rochade: so viele Felder zieht der König
+            <input type="number" id="castleStep" min="2" max="7" value="2">
+          </label>
+        </details>
+      </section>
+
+      <section class="panel" id="livePanel">
+        <h2 id="liveTitle">Dein Brett</h2>
+        <div class="fit"><div class="board" id="liveBoard"></div></div>
+        <p class="hint" id="liveNote"></p>
+      </section>
+      <section class="panel">
+        <h2>2. Figuren</h2>
+        <ul id="pieceList"></ul>
+        <button type="button" class="btn primary" id="addPiece">+ Neue Figur</button>
+      </section>
+
+      <section class="panel">
+        <h2>3. Speichern</h2>
+        <p class="hint" id="saveInfo"></p>
+        <div class="save-bar">
+          <button type="button" class="btn primary" id="save">Spiel speichern</button>
+          <button type="button" class="btn small" id="reset">Alles leeren</button>
+          <button type="button" class="btn small" id="restore" hidden>Vorherigen Entwurf zurückholen</button>
+        </div>
+        <ul id="check" aria-live="polite"></ul>
+        <div class="error" id="saveError" role="alert"></div>
+        <p class="hint">Dein Entwurf bleibt in diesem Browser erhalten, bis du ihn leerst.</p>
+      </section>
+    </div>
+
+    <div class="stack">
+      <section class="panel" id="empty">
+        <h2>Figur gestalten</h2>
+        <p class="hint">Lege links mit „+ Neue Figur“ die erste Figur an.</p>
+      </section>
+
+      <section class="panel" id="figure" hidden>
+        <div class="row" style="justify-content:space-between">
+          <h2>Figur gestalten</h2>
+          <button type="button" class="btn small" id="removePiece">Figur entfernen</button>
+        </div>
+        <label class="field">Name der Figur <input type="text" id="pieceName" maxlength="24"></label>
+        <h3>Bild</h3>
+        <div id="picker" role="group" aria-label="Figurenbild wählen"></div>
+        <h3>Besondere Regeln</h3>
+        <label class="switch"><input type="checkbox" id="fRoyal">
+          <span>König<small>Darf nie im Schach stehen. Wird er mattgesetzt, ist das Spiel verloren.</small></span></label>
+        <label class="switch"><input type="checkbox" id="fCastle">
+          <span>Rochade<small>Der König kann mit dieser Figur rochieren (wie mit dem Turm): beide noch nicht gezogen, dazwischen alles frei, kein Schach unterwegs.</small></span></label>
+        <label class="switch"><input type="checkbox" id="fPawn">
+          <span>Bauer<small>Schaltet die Bauernregeln frei.</small></span></label>
+        <div class="sub-switches" id="pawnOptions" hidden>
+          <label class="switch"><input type="checkbox" id="fDouble">
+            <span>Doppelschritt vom Start<small>Beim ersten Zug zwei Schritte vorwärts (in jede Richtung, in die er einen Schritt vorwärts ziehen darf).</small></span></label>
+          <label class="switch"><input type="checkbox" id="fEnPassant">
+            <span>En passant<small>Darf direkt nach einem Doppelschritt auf das übersprungene Feld schlagen.</small></span></label>
+          <label class="switch"><input type="checkbox" id="fPromotion">
+            <span>Promotion<small>Auf der letzten Reihe Umwandlung in eine Figur, die weder König noch Bauer ist.</small></span></label>
+        </div>
+        <div id="extendedBox" hidden>
+          <label class="switch"><input type="checkbox" id="fOwn">
+            <span>Eigene Figuren schlagen<small>Darf auf das Feld einer eigenen Figur ziehen und schlägt sie dabei – überall dort, wo sie auch Gegner schlagen darf. Nie den eigenen König.</small></span></label>
+
+          <h3>Verwandeln</h3>
+          <p class="hint">Die Figur kommt als die gewählte Figur auf dem Zielfeld an. Mit „beliebig“ wählt man die neue Figur erst beim Zug, wie bei der Umwandlung (jede außer König, Bauer, ihr selbst und Figuren, die selbst beliebig wählen). Das ist endgültig: Verwandlungen dürfen nie zurückführen, und ein König verwandelt sich nie.</p>
+          <div class="change-row">
+            <label class="field">Beim Schlagen wird sie zu <select id="tcTarget"></select></label>
+            <label class="field" id="tcModeLabel">Wie? <select id="tcMode">
+              <option value="optional">freiwillig – man wählt beim Zug</option>
+              <option value="forced">Pflicht – passiert immer</option>
+            </select></label>
+          </div>
+          <div class="change-row">
+            <label class="field">Bei jedem Zug wird sie zu <select id="tmTarget"></select></label>
+            <label class="field" id="tmModeLabel">Wie? <select id="tmMode">
+              <option value="optional">freiwillig – man wählt beim Zug</option>
+              <option value="forced">Pflicht – passiert immer</option>
+            </select></label>
+          </div>
+          <div class="change-row">
+            <label class="field">Evolution: statt zu ziehen wird sie zu <select id="evTarget"></select></label>
+            <label class="field" id="evModeLabel" hidden>Wie? <select id="evMode"><option value="optional">freiwillig – man wählt beim Zug</option></select></label>
+          </div>
+          <p class="hint">Bei der Evolution klickt man die Figur an und verwandelt sie auf ihrem Feld. Das kostet den ganzen Zug.</p>
+          <p class="hint" id="changeNote"></p>
+
+          <h3>Sperr- und Abwehrfelder</h3>
+          <p class="hint"><i class="zone-key blk"></i><b>Sperrfeld:</b> Wirkt nur, solange das Feld leer ist: Dann darf keine andere Figur – egal welches Team – dorthin ziehen oder hindurchgleiten (darüber springen geht). Wer schon dort steht, ist nicht geschützt.</p>
+          <p class="hint"><i class="zone-key ward"></i><b>Abwehrfeld:</b> Wie das Sperrfeld, aber parteiisch: Das eigene Team darf dorthin ziehen und hindurchgleiten, Gegner nicht (darüber springen geht). Wer schon dort steht, ist nicht geschützt.</p>
+          <p class="hint">Die Figur selbst ist von ihren eigenen Feldern nie betroffen: Sie darf darin ziehen und schlagen – auch so ziehen, dass ein Gegner danach darin steht. So baust du Verteidiger. Das helle Feld ist so groß wie dein Spielbrett; oben ist vorwärts (für Schwarz gespiegelt).</p>
+          <div class="row">
+            <div class="seg" id="zoneSeg" role="group" aria-label="Art der Felder">
+              <button type="button" data-v="blocks" aria-pressed="true">Sperrfeld</button>
+              <button type="button" data-v="wards" aria-pressed="false">Abwehrfeld</button>
+            </div>
+            <label class="field">Beim Klicken mitzeichnen
+              <select id="blockSymmetry">
+                <option value="none" selected>nur das angeklickte Feld</option>
+                <option value="mirror">auch links ↔ rechts</option>
+                <option value="all">in alle Richtungen</option>
+              </select>
+            </label>
+            <button type="button" class="btn small" id="blockRing">Alle 8 Nachbarfelder</button>
+            <button type="button" class="btn small" id="blockClear">Diese Felder löschen</button>
+          </div>
+          <div class="fit"><div id="blockGrid" role="group" aria-label="Sperr- und Abwehrfelder wählen"></div></div>
+          <p class="hint" id="blockNote" aria-live="polite"></p>
+        </div>
+      </section>
+
+      <div class="columns" id="figureBoards" hidden>
+        <section class="panel">
+          <h2>So zieht die Figur</h2>
+          <p class="hint">Die Figur steht in der Mitte. Das helle Feld ist so groß wie dein Spielbrett. Der verblasste Rand ist für weite Züge, die im Spiel nur vom Brettrand aus gehen (bei 8×8 z. B. 7 Felder nach links). Oben ist „vorwärts“ – für Schwarz wird alles gespiegelt.</p>
+          <div class="tools">
+            <div class="row">
+              <div class="seg" id="toolSeg" role="group" aria-label="Zugart">
+                <button type="button" data-v="slide" aria-pressed="true">Gleiten</button>
+                <button type="button" data-v="jump" aria-pressed="false">Springen</button>
+              </div>
+              <label class="switch" id="unlimitedLabel"><input type="checkbox" id="unlimited"><span>unbegrenzt weit</span></label>
+            </div>
+            <div class="seg" id="modeSeg" role="group" aria-label="Was ist erlaubt">
+              <button type="button" data-v="both" aria-pressed="true">Ziehen + Schlagen</button>
+              <button type="button" data-v="move" aria-pressed="false">Nur ziehen</button>
+              <button type="button" data-v="capture" aria-pressed="false">Nur schlagen</button>
+            </div>
+            <label class="field">Beim Klicken mitzeichnen
+              <select id="symmetry">
+                <option value="none">nur das angeklickte Feld</option>
+                <option value="mirror">auch links ↔ rechts gespiegelt</option>
+                <option value="all">in alle Richtungen (gedreht und gespiegelt)</option>
+              </select>
+            </label>
+          </div>
+          <div class="fit"><div id="moveGrid"></div></div>
+          <div id="moveHint" aria-live="polite"></div>
+          <div class="legend" id="legend"></div>
+          <div class="row" style="margin-top:10px">
+            <button type="button" class="btn small" id="clearMoves">Bewegung löschen</button>
+          </div>
+        </section>
+
+        <section class="panel">
+          <h2>Startfelder</h2>
+          <p class="hint">Klicke die Felder an, auf denen diese Figur für Weiß (unten) beginnt. Schwarz wird automatisch gespiegelt. Nochmal klicken entfernt sie.</p>
+          <div class="fit"><div class="board" id="startBoard"></div></div>
+          <p class="hint" id="startHint" aria-live="polite"></p>
+        </section>
+      </div>
+
+      <section class="panel confirm-bar" id="confirmBar" hidden>
+        <button type="button" class="btn primary" id="confirmPiece">✓ Figur bestätigen</button>
+        <span id="confirmNote" role="status"></span>
+      </section>
+    </div>
+  </div>
+</div>
+
+<script src="/static/config.js"></script>
+<script src="/static/lang-en.js"></script>
+<script src="/static/i18n.js"></script>
+<script src="/static/pieces.js"></script>
+<script src="/static/site.js"></script>
+<script src="/static/levy.js"></script>
+<script>
+'use strict';
+const $ = id => document.getElementById(id);
+const DIRS = [[0,1],[1,1],[1,0],[1,-1],[0,-1],[-1,-1],[-1,0],[-1,1]]; // N NO O SO S SW W NW
+const UNLIMITED = -1;
+const FLAG_INPUTS = { royal:'fRoyal', castle_partner:'fCastle', pawn:'fPawn',
+                      double_step:'fDouble', en_passant:'fEnPassant', promotion:'fPromotion' };
+const DRAFT_KEY = 'toMateToVariantDraft';     // woran man gerade arbeitet
+const LAST_KEY = 'toMateToVariantLast';       // der Entwurf von davor
+const RESUME_KEY = 'toMateToVariantResume';   // nach dem Anmelden weitermachen
+
+const emptyGame = () => ({ name:'', width:8, height:8, castle_step:2, pieces:[] });
+let game = emptyGame();
+let selected = -1;
+let previousDraft = null;
+const tool = { kind:'slide', mode:'both' };
+
+/* ---------------- Entwurf speichern ---------------- */
+const hasContent = g => !!g && (g.pieces.length > 0 || !!g.name);
+function storeDraft(){
+  try{
+    if (hasContent(game)) localStorage.setItem(DRAFT_KEY, JSON.stringify(game));
+    else localStorage.removeItem(DRAFT_KEY);
+  }catch(e){}
+}
+function readDraft(key = DRAFT_KEY){
+  try{
+    const d = JSON.parse(localStorage.getItem(key));
+    if (d && Array.isArray(d.pieces) && d.width >= 3 && d.height >= 3) return d;
+  }catch(e){}
+  return null;
+}
+
+/* ---------------- Figuren ---------------- */
+const piece = () => game.pieces[selected];
+
+/* Jede Figur wird bestaetigt, bevor es zur naechsten geht. Gemerkt wird, wie
+   sie dabei aussah: jede spaetere Aenderung hebt die Bestaetigung auf. */
+const fingerprint = p => JSON.stringify({ ...p, confirmed:undefined });
+const isConfirmed = p => p.confirmed === fingerprint(p);
+const stamp = p => { p.confirmed = fingerprint(p); };
+// Noch nichts eingestellt: so eine Figur haelt niemanden auf und wird verworfen.
+const isBlank = p => !isConfirmed(p) && !p.start.length && !p.jumps.length &&
+  !p.slides.some(pair => pair.some(value => value)) && !p.royal && !p.pawn && !p.castle_partner &&
+  !EXTENDED_KEYS.some(key => p[key]) &&
+  !game.pieces.some(other => CHANGES.some(([key]) => other[key] && game.pieces[other[key].to] === p));
+
+function pieceProblem(p){
+  if (!p.name.trim()) return t('Bitte gib der Figur einen Namen.');
+  if (game.pieces.some(other => other !== p && other.name.trim().toLowerCase() === p.name.trim().toLowerCase()))
+    return t('Diesen Namen hat schon eine andere Figur.');
+  return '';
+}
+// Eine Figur ohne Zuege ist erlaubt, aber meist ein Versehen: beim Bestaetigen
+// erst warnen, der zweite Klick nimmt sie so.
+const isImmobile = p => !p.jumps.length && !p.slides.some(pair => pair.some(value => value));
+let warnedImmobile = '';
+function renderConfirm(){
+  const has = selected >= 0;
+  $('confirmBar').hidden = !has;
+  if (!has) return;
+  const done = isConfirmed(piece());
+  $('confirmBar').classList.toggle('done', done);
+  $('confirmPiece').disabled = done;
+  $('confirmPiece').textContent = done ? t('✓ Bestätigt') : t('✓ Figur bestätigen');
+  $('confirmNote').textContent = done ? t('Du kannst jetzt die nächste Figur anlegen oder das Spiel speichern.')
+    : t('Noch nicht bestätigt: Prüfe Name, Bild, Zugweise und Startfelder.');
+}
+// Darf man die gewaehlte Figur verlassen?
+function mayLeave(){
+  if (selected < 0 || isConfirmed(piece()) || isBlank(piece())) return true;
+  $('confirmNote').textContent = t('Bitte zuerst „{piece}“ bestätigen (oder die Figur entfernen).', { piece:piece().name });
+  $('confirmBar').scrollIntoView({ block:'nearest', behavior:'smooth' });
+  return false;
+}
+
+function newPiece(){
+  if (selected >= 0 && isBlank(piece())) return;   // die leere Figur wartet schon
+  if (game.pieces.length >= 20 || !mayLeave()) return;
+  const used = new Set(game.pieces.map(p => p.image));
+  let image = 0;
+  while (used.has(image)) image++;
+  game.pieces.push({
+    name: uniqueName(t(PIECE_NAMES[image])), image,
+    slides: DIRS.map(() => [0, 0]), jumps: [],
+    royal:false, castle_partner:false, pawn:false, double_step:false, en_passant:false, promotion:false,
+    start: []
+  });
+  selected = game.pieces.length - 1;
+  update();
+}
+
+function uniqueName(base){
+  const taken = new Set(game.pieces.map(p => p.name.toLowerCase()));
+  let name = base, n = 2;
+  while (taken.has(name.toLowerCase())) name = base + ' ' + n++;
+  return name;
+}
+
+function renderList(){
+  const list = $('pieceList');
+  list.textContent = '';
+  game.pieces.forEach((p, i) => {
+    const li = document.createElement('li');
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.setAttribute('aria-pressed', i === selected);
+    const icon = document.createElement('span');
+    icon.className = 'icon'; icon.innerHTML = pieceSVG(p.image, 'w');
+    const name = document.createElement('span');
+    name.className = 'name'; name.textContent = p.name;
+    const count = document.createElement('span');
+    count.className = 'count';
+    count.textContent = p.start.length ? p.start.length + '×' : t('nicht am Start');
+    const state = document.createElement('span');
+    state.className = 'state' + (isConfirmed(p) ? ' ok' : '');
+    state.textContent = isConfirmed(p) ? '✓' : isBlank(p) ? t('neu') : t('offen');
+    b.append(icon, name, count, state);
+    b.addEventListener('click', () => {
+      if (i === selected || !mayLeave()) return;
+      const target = game.pieces[i];
+      if (selected >= 0 && isBlank(piece())) removeSelectedPiece();   // die leere Figur faellt weg
+      selected = game.pieces.indexOf(target); update();
+    });
+    li.appendChild(b);
+    list.appendChild(li);
+  });
+  $('addPiece').disabled = game.pieces.length >= 20;
+}
+
+function renderPicker(){
+  const box = $('picker');
+  box.textContent = '';
+  const used = new Set(game.pieces.filter((_, i) => i !== selected).map(p => p.image));
+  PIECE_NAMES.forEach((german, image) => {
+    const label = t(german);
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.title = used.has(image) ? label + ' ' + t('(schon vergeben)') : label;
+    b.setAttribute('aria-label', t('Bild {name}', { name:label }));
+    b.setAttribute('aria-pressed', piece().image === image);
+    b.disabled = used.has(image);
+    b.innerHTML = pieceSVG(image, 'w');
+    b.addEventListener('click', () => {
+      const p = piece();
+      // Ein noch unveraenderter Vorschlagsname wandert mit dem Bild mit.
+      // (Auch der deutsche Vorschlag aus einem aelteren Entwurf zaehlt.)
+      const automatic = p.name === t(PIECE_NAMES[p.image]) || p.name === PIECE_NAMES[p.image];
+      p.image = image;
+      if (automatic){ p.name = ''; p.name = uniqueName(label); }
+      update();
+    });
+    box.appendChild(b);
+  });
+}
+
+/* ---------------- Zugfeld ---------------- */
+function modeFlags(){
+  return { move: tool.mode !== 'capture', capture: tool.mode !== 'move' };
+}
+
+function symmetric(dx, dy, how = $('symmetry').value){
+  let list = [[dx, dy]];
+  if (how === 'mirror') list.push([-dx, dy]);
+  if (how === 'all') list = [[dx,dy],[-dx,dy],[dx,-dy],[-dx,-dy],[dy,dx],[-dy,dx],[dy,-dx],[-dy,-dx]];
+  const seen = new Set();
+  return list.map(([x, y]) => [x || 0, y || 0]).filter(([x, y]) => {
+    const key = x + ',' + y;
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+}
+
+function lineOf(dx, dy){
+  if (dx !== 0 && dy !== 0 && Math.abs(dx) !== Math.abs(dy)) return null;
+  const sx = Math.sign(dx), sy = Math.sign(dy);
+  return { dir: DIRS.findIndex(d => d[0] === sx && d[1] === sy), distance: Math.max(Math.abs(dx), Math.abs(dy)) };
+}
+
+function clickMove(dx, dy){
+  const p = piece(), flags = modeFlags();
+  $('moveHint').textContent = '';
+
+  if (tool.kind === 'slide'){
+    if (!lineOf(dx, dy)){
+      $('moveHint').textContent = t('Gleiten geht nur in geraden und diagonalen Linien – für dieses Feld „Springen“ wählen.');
+      return;
+    }
+    const targets = symmetric(dx, dy).map(([x, y]) => lineOf(x, y));
+    const first = lineOf(dx, dy);
+    const range = $('unlimited').checked ? UNLIMITED : first.distance;
+    // Alles Gewaehlte schon genau so gesetzt? Dann wieder wegnehmen.
+    const current = p.slides[first.dir];
+    const already = (!flags.move || current[0] === range) && (!flags.capture || current[1] === range);
+    for (const t of targets){
+      if (flags.move) p.slides[t.dir][0] = already ? 0 : range;
+      if (flags.capture) p.slides[t.dir][1] = already ? 0 : range;
+    }
+  } else {
+    const find = (x, y) => p.jumps.find(j => j[0] === x && j[1] === y);
+    const original = find(dx, dy);
+    const already = original && (!flags.move || original[2]) && (!flags.capture || original[3]);
+    for (const [x, y] of symmetric(dx, dy)){
+      // Gedrehte Felder koennen ausserhalb eines nicht-quadratischen Bretts liegen.
+      if (Math.abs(x) >= game.width || Math.abs(y) >= game.height) continue;
+      let j = find(x, y);
+      if (!j){ j = [x, y, 0, 0]; p.jumps.push(j); }
+      if (flags.move) j[2] = already ? 0 : 1;
+      if (flags.capture) j[3] = already ? 0 : 1;
+    }
+    p.jumps = p.jumps.filter(j => j[2] || j[3]);
+  }
+  update();
+}
+
+// Marken: Punkt/Ring = Gleiten, Raute (voll/Rahmen) = Sprung.
+function markSVG(slide, jump){
+  let shapes = '';
+  if (slide.capture) shapes += '<circle class="c" cx="50" cy="50" r="33"/>';
+  if (slide.move) shapes += '<circle class="m" cx="50" cy="50" r="' + (slide.capture ? 17 : 22) + '"/>';
+  if (jump.capture) shapes += '<path class="c" d="M50 9L91 50 50 91 9 50z"/>';
+  if (jump.move) shapes += '<path class="m" d="M50 ' + (jump.capture ? '28L72 50 50 72 28 50z' : '20L80 50 50 80 20 50z') + '"/>';
+  return shapes ? '<svg class="mark" viewBox="0 0 100 100">' + shapes + '</svg>' : '';
+}
+
+function renderMoveGrid(){
+  const grid = $('moveGrid');
+  const p = piece();
+  // Weiter als rx/ry kommt keine Figur auf diesem Brett.
+  const rx = game.width - 1, ry = game.height - 1;
+  // Rand: halbe Brettgroesse auf jeder Seite.
+  const bx = Math.floor(game.width / 2), by = Math.floor(game.height / 2);
+  const cols = game.width + 2 * bx, rows = game.height + 2 * by;
+  grid.style.setProperty('--cols', cols);
+  grid.textContent = '';
+  const jumps = new Map(p.jumps.map(j => [j[0] + ',' + j[1], j]));
+  // Grosse Zugfelder bekommen die volle Breite.
+  $('figureBoards').style.gridTemplateColumns = cols > 18 ? 'minmax(0,1fr)' : '';
+
+  const frame = document.createElement('div');
+  frame.id = 'boardFrame';
+  frame.style.setProperty('--bx', bx); frame.style.setProperty('--by', by);
+  frame.style.setProperty('--bw', game.width); frame.style.setProperty('--bh', game.height);
+  grid.appendChild(frame);
+
+  for (let row = rows - 1; row >= 0; row--){      // Reihe 0 ist unten
+    for (let col = 0; col < cols; col++){
+      // Die Figur steht in der Mitte (bei 8x8 wie auf d4 des hellen Feldes).
+      const dx = col - rx, dy = row - ry;
+      const inside = col >= bx && col < bx + game.width && row >= by && row < by + game.height;
+      const cell = document.createElement('button');
+      cell.type = 'button';
+      cell.className = 'mc' + ((dx + dy) & 1 ? ' dark' : '') + (inside ? '' : ' outer');
+      cell.dataset.dx = dx; cell.dataset.dy = dy;
+
+      // Bei gerader Brettgroesse bleibt rechts und oben je eine Reihe uebrig,
+      // die man von keinem Feld aus erreichen kann.
+      if (Math.abs(dx) > rx || Math.abs(dy) > ry){
+        cell.disabled = true;
+        cell.title = t('So weit kommt auf diesem Brett keine Figur.');
+        cell.setAttribute('aria-hidden', 'true');
+        grid.appendChild(cell);
+        continue;
+      }
+
+      if (dx === 0 && dy === 0){
+        cell.classList.add('center');
+        cell.innerHTML = pieceSVG(p.image, 'w');
+        cell.setAttribute('aria-label', t('Die Figur'));
+        grid.appendChild(cell);
+        continue;
+      }
+
+      const slide = { move:false, capture:false };
+      let infinite = false;
+      const line = lineOf(dx, dy);
+      if (line){
+        const [mv, cp] = p.slides[line.dir];
+        slide.move = mv === UNLIMITED || line.distance <= mv;
+        slide.capture = cp === UNLIMITED || line.distance <= cp;
+        const [sx, sy] = DIRS[line.dir];
+        const isLast = Math.abs(dx + sx) > rx || Math.abs(dy + sy) > ry;
+        infinite = isLast && (mv === UNLIMITED || cp === UNLIMITED);
+      }
+      const j = jumps.get(dx + ',' + dy);
+      const jump = { move: !!(j && j[2]), capture: !!(j && j[3]) };
+      if (slide.move || slide.capture) cell.classList.add('slide-line');
+      cell.innerHTML = markSVG(slide, jump) + (infinite ? '<span class="inf">∞</span>' : '');
+
+      const parts = [];
+      if (slide.move || slide.capture) parts.push(t('Gleiten'));
+      if (jump.move || jump.capture) parts.push(t('Sprung'));
+      cell.setAttribute('aria-label', t('Feld {dx} seitwärts, {dy} vorwärts', { dx, dy }) + (parts.length ? ': ' + parts.join(', ') : ''));
+      cell.addEventListener('click', () => clickMove(dx, dy));
+      grid.appendChild(cell);
+    }
+  }
+}
+
+function renderLegend(){
+  const item = (shapes, text) => '<span><svg viewBox="0 0 100 100">' + shapes + '</svg>' + text + '</span>';
+  $('legend').innerHTML =
+    item('<circle class="m" cx="50" cy="50" r="22"/>', t('Gleiten: ziehen')) +
+    item('<circle class="c" cx="50" cy="50" r="33"/>', t('Gleiten: schlagen')) +
+    item('<path class="m" d="M50 20L80 50 50 80 20 50z"/>', t('Sprung: ziehen')) +
+    item('<path class="c" d="M50 9L91 50 50 91 9 50z"/>', t('Sprung: schlagen')) +
+    '<span>' + t('∞ = unbegrenzt') + '</span><span>' + t('Gleiten wird von Figuren blockiert, Sprünge nicht.') + '</span>';
+}
+
+/* ---------------- Startfelder ---------------- */
+function ownerOf(x, y){
+  const mirrored = game.height - 1 - y;
+  for (let i = 0; i < game.pieces.length; i++){
+    for (const [sx, sy] of game.pieces[i].start){
+      if (sx === x && sy === y) return { index:i, color:'w' };
+      if (sx === x && sy === mirrored) return { index:i, color:'b' };
+    }
+  }
+  return null;
+}
+
+function clickStart(x, y){
+  const mirrored = game.height - 1 - y;
+  $('startHint').textContent = '';
+  if (y === mirrored){
+    $('startHint').textContent = t('In der mittleren Reihe würden Weiß und Schwarz aufeinander stehen.');
+    return;
+  }
+  const owner = ownerOf(x, y);
+  if (owner && owner.index !== selected){
+    $('startHint').textContent = t('Dieses Feld ist schon von „{piece}“ belegt.', { piece:game.pieces[owner.index].name });
+    return;
+  }
+  if (owner) piece().start = piece().start.filter(([sx, sy]) => !(sx === x && (sy === y || sy === mirrored)));
+  else if (piece().royal && piece().start.length){
+    piece().start = [[x, y]];
+    $('startHint').textContent = t('Der König steht jetzt hier – es gibt genau einen.');
+  }
+  else piece().start.push([x, y]);
+  update();
+}
+
+// Das ganze Brett, sobald Name und Groesse da sind: zeigt sofort, dass etwas passiert
+let lastLive = '';
+function renderLiveBoard(){
+  const board = $('liveBoard');
+  const key = game.width + 'x' + game.height;
+  board.style.setProperty('--cols', game.width);
+  board.style.setProperty('--rows', game.height);
+  board.style.setProperty('--cell', 'min(46px, calc(100cqw / ' + game.width + ' - 1px), calc(440px / ' + Math.max(game.width, game.height) + '))');
+  board.textContent = '';
+  for (let y = game.height - 1; y >= 0; y--){
+    for (let x = 0; x < game.width; x++){
+      const cell = document.createElement('div');
+      cell.className = 'cell' + ((x + y) % 2 === 0 ? ' dark' : '');
+      const owner = ownerOf(x, y);
+      if (owner) cell.innerHTML = pieceSVG(game.pieces[owner.index].image, owner.color);
+      board.appendChild(cell);
+    }
+  }
+  $('liveTitle').textContent = (game.name && game.name.trim() ? game.name.trim() : t('Dein Spiel')) + ' · ' + game.width + '×' + game.height;
+  const placed = game.pieces.reduce((n, p) => n + p.start.length, 0);
+  $('liveNote').textContent = placed ? t('{n} Figuren pro Seite aufgestellt.', { n:placed })
+    : t('Noch keine Figuren – lege links mit „+ Neue Figur“ die erste an.');
+  if (key !== lastLive){ lastLive = key; board.classList.remove('pop'); void board.offsetWidth; board.classList.add('pop'); }
+}
+
+function renderStartBoard(){
+  const board = $('startBoard');
+  board.style.setProperty('--cols', game.width);
+  board.style.setProperty('--rows', game.height);
+  board.style.setProperty('--cell', 'min(52px, calc(100cqw / ' + game.width + ' - 1px), calc(520px / ' + Math.max(game.width, game.height) + '))');
+  board.textContent = '';
+  for (let y = game.height - 1; y >= 0; y--){
+    for (let x = 0; x < game.width; x++){
+      const cell = document.createElement('button');
+      cell.type = 'button';
+      cell.className = 'cell' + ((x + y) % 2 === 0 ? ' dark' : '');
+      cell.dataset.x = x; cell.dataset.y = y;
+      let label = String.fromCharCode(97 + x) + (y + 1);
+      if (y === game.height - 1 - y) cell.classList.add('blocked');
+      const owner = ownerOf(x, y);
+      if (owner){
+        const p = game.pieces[owner.index];
+        cell.innerHTML = pieceSVG(p.image, owner.color);
+        if (owner.color === 'b') cell.classList.add('mirror');
+        if (owner.index === selected) cell.classList.add('current');
+        else {
+          cell.classList.add('taken');
+          cell.setAttribute('aria-disabled', 'true');
+          cell.title = t('Belegt von {piece}', { piece:p.name });
+        }
+        label += ' ' + p.name + ' (' + (owner.color === 'w' ? t('Weiß') : t('Schwarz')) + ')';
+      }
+      cell.setAttribute('aria-label', label);
+      cell.addEventListener('click', () => clickStart(x, y));
+      board.appendChild(cell);
+    }
+  }
+}
+
+/* ---------------- Erweiterte Regeln ---------------- */
+// Dieselben Schluessel wie auf dem Server (variants.py); nur benutzte stehen
+// in einer Figur. game.extended ist der Regler: er gilt nur hier im Editor.
+const EXTENDED_KEYS = ['capture_own', 'transform_capture', 'transform_move', 'evolve', 'blocks', 'wards'];
+const ANY = 'any';          // Verwandlung "beliebig" (wie in variants.py)
+let zoneKind = 'blocks';    // welche Felder ein Klick im Raster setzt
+const CHANGES = [['transform_capture', 'tcTarget', 'tcMode', 'tcModeLabel'],
+                 ['transform_move', 'tmTarget', 'tmMode', 'tmModeLabel'],
+                 ['evolve', 'evTarget', 'evMode', 'evModeLabel']];
+const hasExtended = definition => definition.pieces.some(p => EXTENDED_KEYS.some(k => p[k]));
+
+// Was Figur `number` bei "beliebig" waehlen darf (wie variants.free_choices)
+function freeChoices(number){
+  const leads = game.pieces.map(p => CHANGES.some(([k]) => p[k] && p[k].to === ANY));
+  for (let round = 0; round < game.pieces.length; round++)
+    game.pieces.forEach((p, i) => {
+      if (CHANGES.some(([k]) => p[k] && p[k].to !== ANY && leads[p[k].to])) leads[i] = true;
+    });
+  return game.pieces.map((p, i) => i).filter(i => i !== number && !game.pieces[i].royal && !game.pieces[i].pawn && !leads[i]);
+}
+
+// Fuehrt die Verwandlung von Figur `from` zur Figur `to` (im Feld `key`)
+// irgendwie zu `from` zurueck? Die gerade bearbeitete Einstellung zaehlt nicht.
+function leadsBack(from, key, to){
+  const stack = [to], seen = new Set();
+  while (stack.length){
+    const i = stack.pop();
+    if (i === from) return true;
+    if (seen.has(i)) continue;
+    seen.add(i);
+    for (const [k] of CHANGES){
+      const change = game.pieces[i][k];
+      if (!change || (i === from && k === key)) continue;
+      if (change.to === ANY) stack.push(...freeChoices(i));
+      else stack.push(change.to);
+    }
+  }
+  return false;
+}
+
+// Verwandlungen zu geloeschten oder zu Koenigen gewordenen Figuren fallen weg.
+function dropChangesTo(target){
+  const lost = [];
+  for (const p of game.pieces)
+    for (const [key] of CHANGES)
+      if (p[key] && p[key].to !== ANY && p[key].to === target){ delete p[key]; lost.push(p.name); }
+  return lost;
+}
+
+function removeSelectedPiece(){
+  // Nur umnummerierte Figuren bleiben bestaetigt; wer sein Verwandlungsziel
+  // verliert, hat sich wirklich geaendert.
+  const lost = new Set(game.pieces.filter(p => CHANGES.some(([key]) => p[key] && p[key].to === selected)));
+  const confirmed = game.pieces.filter(p => isConfirmed(p) && !lost.has(p));
+  dropChangesTo(selected);
+  game.pieces.splice(selected, 1);
+  for (const p of game.pieces)
+    for (const [key] of CHANGES)
+      if (p[key] && p[key].to !== ANY && p[key].to > selected) p[key] = { ...p[key], to: p[key].to - 1 };
+  confirmed.forEach(stamp);
+  if (selected >= game.pieces.length) selected = game.pieces.length - 1;
+  update();
+}
+
+function renderExtended(){
+  const p = piece();
+  $('extendedBox').hidden = !game.extended;
+  if (!game.extended) return;
+  $('fOwn').checked = !!p.capture_own;
+
+  for (const [key, targetId, modeId, modeLabel] of CHANGES){
+    const select = $(targetId);
+    select.textContent = '';
+    select.appendChild(new Option(t('keine Verwandlung'), ''));
+    const any = new Option(t('beliebig – man wählt beim Zug'), ANY);
+    any.disabled = !freeChoices(selected).length;
+    select.appendChild(any);
+    game.pieces.forEach((other, i) => {
+      if (i === selected) return;
+      const blockedBy = other.royal ? t('König') : leadsBack(selected, key, i) ? t('führt zurück') : '';
+      const option = new Option(other.name + (blockedBy ? ' (' + blockedBy + ')' : ''), i);
+      option.disabled = !!blockedBy;
+      select.appendChild(option);
+    });
+    select.value = p[key] ? String(p[key].to) : '';
+    select.disabled = p.royal;
+    $(modeLabel).hidden = !p[key] || key === 'evolve'; // Evolution ist immer freiwillig
+    if (p[key]) $(modeId).value = p[key].forced ? 'forced' : 'optional';
+  }
+  $('changeNote').textContent = p.royal ? t('Ein König verwandelt sich nie.')
+    : game.pieces.length < 2 ? t('Lege zuerst eine zweite Figur an, in die sie sich verwandeln kann.') : '';
+  renderBlockGrid();
+}
+
+// Dasselbe Raster wie beim Zugfeld: das helle Feld ist so gross wie das
+// Spielbrett, darum ein verblasster Rand - so passt jede Entfernung hinein.
+function renderBlockGrid(){
+  const p = piece(), grid = $('blockGrid');
+  const rx = game.width - 1, ry = game.height - 1;
+  const bx = Math.floor(game.width / 2), by = Math.floor(game.height / 2);
+  const cols = game.width + 2 * bx, rows = game.height + 2 * by;
+  const sets = Object.fromEntries(['blocks', 'wards'].map(k => [k, new Set((p[k] || []).map(([x, y]) => x + ',' + y))]));
+  grid.style.setProperty('--cols', cols);
+  grid.textContent = '';
+  const frame = document.createElement('div');
+  frame.id = 'blockFrame';
+  frame.style.setProperty('--bx', bx); frame.style.setProperty('--by', by);
+  frame.style.setProperty('--bw', game.width); frame.style.setProperty('--bh', game.height);
+  grid.appendChild(frame);
+  for (let row = rows - 1; row >= 0; row--){
+    for (let col = 0; col < cols; col++){
+      const dx = col - rx, dy = row - ry;
+      const inside = col >= bx && col < bx + game.width && row >= by && row < by + game.height;
+      const cell = document.createElement('button');
+      cell.type = 'button';
+      cell.className = ((dx + dy) & 1 ? 'dark' : '') + (inside ? '' : ' outer');
+      cell.dataset.dx = dx; cell.dataset.dy = dy;
+      if (!dx && !dy){
+        cell.classList.add('me');
+        cell.innerHTML = pieceSVG(p.image, 'w');
+        cell.setAttribute('aria-label', t('Die Figur'));
+      } else if (Math.abs(dx) > rx || Math.abs(dy) > ry){
+        cell.disabled = true;
+        cell.setAttribute('aria-hidden', 'true');
+      } else {
+        const key = dx + ',' + dy;
+        if (sets.blocks.has(key)) cell.classList.add('blk');
+        if (sets.wards.has(key)) cell.classList.add('ward');
+        cell.setAttribute('aria-pressed', sets[zoneKind].has(key));
+        cell.setAttribute('aria-label', (zoneKind === 'wards' ? t('Abwehrfeld {dx} seitwärts, {dy} vorwärts', { dx, dy })
+          : t('Sperrfeld {dx} seitwärts, {dy} vorwärts', { dx, dy })));
+        cell.addEventListener('click', () => toggleZone(dx, dy));
+      }
+      grid.appendChild(cell);
+    }
+  }
+  const blocks = (p.blocks || []).length, wards = (p.wards || []).length;
+  $('blockNote').textContent = !blocks && !wards ? t('Diese Figur sperrt und verteidigt nichts.')
+    : t('Sperrfelder: {blocks} · Abwehrfelder: {wards}', { blocks, wards });
+}
+
+function setZone(p, kind, list){
+  if (list.length) p[kind] = list; else delete p[kind];
+  update();
+}
+
+function toggleZone(dx, dy){
+  const p = piece(), kind = zoneKind;
+  const chosen = new Map((p[kind] || []).map(b => [b[0] + ',' + b[1], b]));
+  const add = !chosen.has(dx + ',' + dy);
+  for (const [x, y] of symmetric(dx, dy, $('blockSymmetry').value)){
+    if (Math.abs(x) >= game.width || Math.abs(y) >= game.height) continue;
+    if (add) chosen.set(x + ',' + y, [x, y]); else chosen.delete(x + ',' + y);
+  }
+  setZone(p, kind, [...chosen.values()]);
+}
+
+document.querySelectorAll('#zoneSeg button').forEach(b => b.addEventListener('click', () => {
+  zoneKind = b.dataset.v;
+  document.querySelectorAll('#zoneSeg button').forEach(x => x.setAttribute('aria-pressed', x === b));
+  if (selected >= 0) renderBlockGrid();
+}));
+
+$('fExtended').addEventListener('change', e => { game.extended = e.target.checked; update(); });
+$('fOwn').addEventListener('change', e => {
+  if (e.target.checked) piece().capture_own = true; else delete piece().capture_own;
+  update();
+});
+for (const [key, targetId, modeId] of CHANGES){
+  $(targetId).addEventListener('change', e => {
+    const p = piece();
+    if (e.target.value === '') delete p[key];
+    else p[key] = { to: e.target.value === ANY ? ANY : +e.target.value, forced: p[key] ? p[key].forced : false };
+    update();
+  });
+  $(modeId).addEventListener('change', e => {
+    const p = piece();
+    if (p[key]) p[key] = { ...p[key], forced: e.target.value === 'forced' };
+    update();
+  });
+}
+$('blockRing').addEventListener('click', () => {
+  const p = piece();
+  const all = new Map((p[zoneKind] || []).map(b => [b[0] + ',' + b[1], b]));
+  for (const [x, y] of DIRS) all.set(x + ',' + y, [x, y]);
+  setZone(p, zoneKind, [...all.values()]);
+});
+$('blockClear').addEventListener('click', () => setZone(piece(), zoneKind, []));
+
+// Was gespeichert wird: ohne den Regler selbst und, wenn er aus ist, ohne
+// erweiterte Einstellungen.
+function payload(){
+  const copy = JSON.parse(JSON.stringify(game));
+  delete copy.extended;
+  for (const p of copy.pieces) delete p.confirmed;
+  if (!game.extended)
+    for (const p of copy.pieces) for (const key of EXTENDED_KEYS) delete p[key];
+  return copy;
+}
+
+/* ---------------- Alles zeichnen ---------------- */
+// Die Raster werden bei jedem Klick neu aufgebaut. Dabei schrumpft ihr Kasten
+// kurz auf 0 und der Browser setzt die Seite (und die Wischleiste des Rasters)
+// nach oben bzw. links - auf dem Handy "springt" das Feld unter dem Finger.
+// Darum Position merken, vorher die Hoehe festhalten, danach zurueck.
+function update(){
+  const x = window.scrollX, y = window.scrollY;
+  const fits = [...document.querySelectorAll('.fit')].map(el => [el, el.scrollLeft, el.scrollTop, el.style.minHeight]);
+  for (const [el] of fits) el.style.minHeight = el.offsetHeight + 'px';
+  try{ updateInner(); }
+  finally{
+    for (const [el, left, top] of fits){ el.scrollLeft = left; el.scrollTop = top; el.style.minHeight = ''; }
+    if (window.scrollX !== x || window.scrollY !== y) window.scrollTo(x, y);
+  }
+}
+function updateInner(){
+  renderLiveBoard();
+  if (selected >= game.pieces.length) selected = game.pieces.length - 1;
+  renderList();
+  $('fExtended').checked = !!game.extended;
+  $('extendedNote').hidden = !!game.extended || !hasExtended(game);
+  $('extendedNote').textContent = t('Du hast erweiterte Einstellungen angelegt. Bei ausgeschaltetem Regler werden sie nicht gespeichert; schaltest du ihn wieder ein, sind sie noch da.');
+  const has = selected >= 0;
+  $('empty').hidden = has;
+  $('figure').hidden = !has;
+  $('figureBoards').hidden = !has;
+  if (has){
+    const p = piece();
+    if (document.activeElement !== $('pieceName')) $('pieceName').value = p.name;
+    renderPicker();
+    for (const [flag, id] of Object.entries(FLAG_INPUTS)) $(id).checked = !!p[flag];
+    // genau ein Koenig: bei den anderen Figuren ist der Schalter gesperrt
+    const otherKing = game.pieces.find(other => other !== p && other.royal);
+    $('fRoyal').disabled = !!otherKing;
+    $('fRoyal').closest('label').title = otherKing ? t('Es gibt schon einen König: „{piece}“.', { piece:otherKing.name }) : '';
+    $('pawnOptions').hidden = !p.pawn;
+    renderExtended();
+    renderMoveGrid();
+    renderStartBoard();
+  }
+  renderConfirm();
+  storeDraft();
+  scheduleCheck();
+}
+
+/* ---------------- Aufbau pruefen ---------------- */
+// Beim Bauen fragt die Seite nach, ob der Aufbau gueltig ist - sobald es
+// genau einen aufgestellten Koenig gibt und alle Figuren ziehen koennen.
+let checkTimer = null, checked = '';
+function checkable(){
+  const kings = game.pieces.filter(p => p.royal);
+  return kings.length === 1 && kings[0].start.length === 1 &&
+    game.pieces.every(p => isBlank(p) || isConfirmed(p) || !isImmobile(p));
+}
+function showCheck(lines){
+  const list = $('check');
+  list.textContent = '';
+  for (const [kind, text] of lines) list.appendChild(Site.node('li', text, kind));
+}
+function scheduleCheck(){
+  clearTimeout(checkTimer);
+  if (!checkable()){ checked = ''; showCheck([]); return; }
+  checkTimer = setTimeout(async () => {
+    const body = payload();
+    body.pieces = body.pieces.filter((p, i) => !isBlank(game.pieces[i]));
+    if (!body.name.trim()) body.name = t('Neues Spiel');
+    const key = JSON.stringify(body);
+    if (key === checked) return;
+    try{
+      const result = await Site.request('/api/variants/check', body);
+      if (key !== JSON.stringify(body)) return;
+      checked = key;
+      showCheck([
+        ...result.problems.map(text => ['problem', '✗ ' + I18N.server(text)]),
+        ...(result.ok ? [['ok', t('✓ Die Startstellung ist gültig.')]] : []),
+        ...result.hints.map(text => ['hint-line', '⚠ ' + I18N.server(text)])
+      ]);
+    }catch(e){ /* die Prüfung ist nur ein Helfer; gespeichert wird ohnehin geprüft */ }
+  }, 700);
+}
+
+function showGameFields(){
+  $('gameName').value = game.name;
+  $('width').value = game.width;
+  $('height').value = game.height;
+  $('castleStep').value = game.castle_step;
+}
+
+function resize(width, height){
+  game.width = width; game.height = height;
+  let removed = 0;
+  const taken = new Set();
+  for (const p of game.pieces){
+    const before = p.start.length + p.jumps.length;
+    p.jumps = p.jumps.filter(j => Math.abs(j[0]) < width && Math.abs(j[1]) < height);
+    for (const kind of ['blocks', 'wards']){
+      if (!p[kind]) continue;
+      p[kind] = p[kind].filter(b => Math.abs(b[0]) < width && Math.abs(b[1]) < height);
+      if (!p[kind].length) delete p[kind];
+    }
+    p.start = p.start.filter(([x, y]) => {
+      if (x >= width || y >= height || y === height - 1 - y) return false;
+      const a = x + ',' + y, b = x + ',' + (height - 1 - y);
+      if (taken.has(a) || taken.has(b)) return false;
+      taken.add(a); taken.add(b);
+      return true;
+    });
+    removed += before - p.start.length - p.jumps.length;
+  }
+  $('sizeNote').textContent = removed ? t('{n} Startfelder/Sprünge passten nicht mehr aufs Brett und wurden entfernt. Bitte Startfelder prüfen.', { n:removed }) : '';
+  update();
+}
+
+for (const id of ['width', 'height']){
+  $(id).addEventListener('change', () => {
+    const value = n => Math.min(20, Math.max(3, Math.round(+$(n).value) || 8));
+    const w = value('width'), h = value('height');
+    $('width').value = w; $('height').value = h;
+    resize(w, h);
+  });
+}
+$('castleStep').addEventListener('change', e => {
+  game.castle_step = Math.min(7, Math.max(2, Math.round(+e.target.value) || 2));
+  e.target.value = game.castle_step;
+  storeDraft();
+});
+$('gameName').addEventListener('input', e => { game.name = e.target.value; renderLiveBoard(); storeDraft(); });
+$('pieceName').addEventListener('input', e => { piece().name = e.target.value; renderList(); renderConfirm(); storeDraft(); });
+$('confirmPiece').addEventListener('click', () => {
+  const problem = pieceProblem(piece());
+  if (!problem && isImmobile(piece()) && warnedImmobile !== fingerprint(piece())){
+    warnedImmobile = fingerprint(piece());
+    $('confirmNote').textContent = t('Achtung: „{piece}“ kann sich nicht bewegen. Soll das so sein, bestätige noch einmal.', { piece:piece().name });
+    return;
+  }
+  if (problem){ $('confirmNote').textContent = problem; return; }
+  const added = piece();
+  stamp(added);
+  // Hinzugefuegt: weiter zur naechsten Figur (eine offene, sonst eine neue).
+  const open = game.pieces.findIndex(p => !isConfirmed(p));
+  if (open >= 0) selected = open;
+  else if (game.pieces.length < 20){ newPiece(); }
+  update();
+  $('confirmNote').textContent = t('„{piece}“ ist hinzugefügt. Jetzt kommt die nächste Figur – bist du fertig, speichere einfach.', { piece:added.name });
+  $('figure').scrollIntoView({ block:'start', behavior:'smooth' });
+});
+$('addPiece').addEventListener('click', newPiece);
+$('removePiece').addEventListener('click', removeSelectedPiece);
+$('clearMoves').addEventListener('click', () => { piece().slides = DIRS.map(() => [0, 0]); piece().jumps = []; update(); });
+
+for (const [flag, id] of Object.entries(FLAG_INPUTS)){
+  $(id).addEventListener('change', e => {
+    const p = piece();
+    p[flag] = e.target.checked;
+    // Ein Koenig ist weder Bauer noch Rochade-Partner, und er verwandelt sich
+    // nie (auch wird niemand zum Koenig).
+    if (p[flag] && flag === 'royal'){
+      p.pawn = p.castle_partner = false;
+      p.start = p.start.slice(0, 1);
+      for (const [key] of CHANGES) delete p[key];
+      dropChangesTo(selected);
+    }
+    if (p[flag] && (flag === 'pawn' || flag === 'castle_partner')) p.royal = false;
+    if (!p.pawn) p.double_step = p.en_passant = p.promotion = false;
+    update();
+  });
+}
+
+function bindSegment(id, key){
+  document.querySelectorAll('#' + id + ' button').forEach(b => b.addEventListener('click', () => {
+    tool[key] = b.dataset.v;
+    document.querySelectorAll('#' + id + ' button').forEach(x => x.setAttribute('aria-pressed', x === b));
+    $('unlimitedLabel').hidden = tool.kind !== 'slide';
+    $('moveHint').textContent = '';
+  }));
+}
+bindSegment('toolSeg', 'kind');
+bindSegment('modeSeg', 'mode');
+
+$('reset').addEventListener('click', () => {
+  previousDraft = game.pieces.length ? game : previousDraft;
+  game = emptyGame(); selected = -1;
+  $('restore').hidden = !previousDraft;
+  $('saveError').textContent = ''; $('sizeNote').textContent = '';
+  showGameFields(); update();
+});
+$('restore').addEventListener('click', () => {
+  game = previousDraft; previousDraft = null; selected = game.pieces.length ? 0 : -1;
+  $('restore').hidden = true;
+  showGameFields(); update();
+});
+
+const rememberResume = () => { try{ sessionStorage.setItem(RESUME_KEY, '1'); }catch(e){} };
+
+$('save').addEventListener('click', async () => {
+  $('saveError').textContent = '';
+  for (let i = game.pieces.length - 1; i >= 0; i--)       // leere Figuren zaehlen nicht
+    if (isBlank(game.pieces[i])){ selected = i; removeSelectedPiece(); }
+  const open = game.pieces.filter(p => !isConfirmed(p));
+  if (open.length){
+    $('saveError').textContent = t('Bitte erst alle Figuren bestätigen: {pieces}', { pieces:open.map(p => p.name).join(', ') });
+    return;
+  }
+  const kings = game.pieces.filter(p => p.royal);
+  if (kings.length !== 1 || kings[0].start.length !== 1){
+    $('saveError').textContent = t('Es muss genau einen König geben: eine Figur mit „König“, auf genau einem Startfeld.');
+    return;
+  }
+  $('save').disabled = true;
+  try{
+    const data = await Site.request('/api/variants', payload());
+    game = emptyGame();                       // gespeichert: der Entwurf ist erledigt
+    try{ localStorage.removeItem(DRAFT_KEY); }catch(e){}
+    location.href = '/variants?id=' + data.id;
+  }catch(e){
+    // Nicht angemeldet: der Entwurf bleibt im Browser, nach dem Anmelden geht es weiter.
+    if (e.status === 401){ rememberResume(); location.href = Site.loginUrl(); return; }
+    $('saveError').textContent = e.message;
+    $('save').disabled = false;
+  }
+});
+
+async function showLimits(){
+  await Site.ready;
+  const info = $('saveInfo');
+  try{
+    const { limits } = await Site.request('/api/variants');
+    if (!Site.user){
+      info.textContent = t('Zum Speichern bitte anmelden – dein Entwurf bleibt dabei erhalten.');
+      const link = Site.node('a', ' ' + t('Anmelden'), 'btn small');
+      link.href = Site.loginUrl();
+      link.addEventListener('click', rememberResume);
+      info.appendChild(link);
+      return;
+    }
+    info.textContent = t('Du hast {mine} von {max} Spielen gespeichert. Insgesamt: {total} von {maxTotal}.',
+        { mine:limits.mine, max:limits.per_user, total:limits.total, maxTotal:limits.max_total }) +
+      (limits.mine >= limits.per_user ? ' ' + t('Um ein neues zu speichern, lösche eines unter „Custom Games“.') :
+       limits.total >= limits.max_total ? ' ' + t('Zurzeit ist kein Platz mehr frei.') : '');
+  }catch(e){ info.textContent = ''; }
+}
+showLimits();
+
+// Eine Kopie eines gespeicherten Spiels als Ausgangspunkt.
+async function loadTemplate(id){
+  const data = await Site.request('/api/variants/' + id);
+  if (hasContent(game)){ previousDraft = game; $('restore').hidden = false; }
+  // Beim Standardschach auch die Figurennamen in der gewaehlten Sprache.
+  const copy = JSON.parse(JSON.stringify(I18N.definition(data.definition, data.builtin ? 'Standardschach' : '-')));
+  copy.extended = hasExtended(copy);
+  copy.name = ((data.builtin ? t(copy.name) : copy.name) + ' ' + t('(Kopie)')).slice(0, 40);
+  copy.pieces.forEach(stamp);                 // die Figuren der Vorlage sind fertig
+  game = copy;
+  selected = game.pieces.length ? 0 : -1;
+  $('saveError').textContent = ''; $('sizeNote').textContent = '';
+  showGameFields();
+  update();
+}
+
+async function showTemplates(){
+  const select = $('template');
+  select.textContent = '';
+  select.appendChild(new Option(t('Vorlage wählen …'), ''));
+  try{
+    const { variants } = await Site.request('/api/variants');
+    for (const v of variants)
+      select.appendChild(new Option(v.builtin ? I18N.gameName(v.name)
+        : v.name + ' (' + v.width + '×' + v.height + (v.original ? ', Original' : v.owner ? ', ' + t('von {owner}', { owner:v.owner }) : '') + ')', v.id));
+  }catch(e){ /* ohne Liste geht es leer weiter */ }
+}
+$('template').addEventListener('change', () => { $('loadTemplate').disabled = !$('template').value; });
+$('loadTemplate').addEventListener('click', async () => {
+  try{ await loadTemplate($('template').value); }
+  catch(e){ $('saveError').textContent = e.message; }
+});
+$('lastDraft').addEventListener('click', () => {
+  const last = readDraft(LAST_KEY);
+  if (!last) return;
+  if (hasContent(game)){ previousDraft = game; $('restore').hidden = false; }
+  game = last; selected = game.pieces.length ? 0 : -1;
+  $('lastDraft').hidden = true;
+  showGameFields(); update();
+});
+
+// Jedes Mal beginnt ein neues, leeres Spiel. Der Entwurf von vorher wird
+// beiseitegelegt und laesst sich per Knopf zurueckholen; nur nach dem Anmelden
+// geht es direkt damit weiter.
+(async function start(){
+  let resume = false;
+  try{ resume = sessionStorage.getItem(RESUME_KEY) === '1'; sessionStorage.removeItem(RESUME_KEY); }catch(e){}
+  const draft = readDraft();
+  const from = new URLSearchParams(location.search).get('from');
+  if (hasContent(draft)){
+    if (resume && !from) game = draft;
+    else try{ localStorage.setItem(LAST_KEY, JSON.stringify(draft)); localStorage.removeItem(DRAFT_KEY); }catch(e){}
+  }
+  $('lastDraft').hidden = resume || !hasContent(readDraft(LAST_KEY));
+  selected = game.pieces.length ? 0 : -1;
+  renderLegend();
+  showGameFields();
+  update();
+  showTemplates();
+  if (from && /^\d+$/.test(from)){
+    try{ await loadTemplate(from); }
+    catch(e){ $('saveError').textContent = e.message; }
+    history.replaceState(null, '', '/editor');
+  }
+})();
+</script>
+</body>
+</html>

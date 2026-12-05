@@ -1,0 +1,73 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<link rel="icon" href="/favicon.ico?v=2" sizes="32x32">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ToMateTo – Über das Projekt</title>
+<link rel="stylesheet" href="/static/common.css">
+<link rel="stylesheet" href="/static/site.css">
+<style>
+.about{display:flex;flex-wrap:wrap;gap:28px 40px;align-items:flex-start}
+.portrait{flex:0 0 auto;width:min(100%,300px);margin:0}
+.portrait img{display:block;width:100%;height:auto;border-radius:16px;box-shadow:0 14px 40px rgba(0,0,0,.5);border:3px solid var(--bar,#2c5530)}
+.story{flex:1 1 360px;min-width:0;max-width:68ch}
+.story h2{font-size:1.9rem;margin:0 0 14px;letter-spacing:-.01em}
+.story p{margin:0 0 1em;line-height:1.7;font-size:1.08rem;white-space:pre-line;overflow-wrap:anywhere}
+.story .row{margin-top:22px}
+.facts{margin:26px 0 0;padding:0;list-style:none;display:grid;gap:10px}
+.facts li{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:10px 14px;font:.95rem/1.5 system-ui,sans-serif}
+.facts b{color:var(--gold)}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header class="top">
+    <div class="sitebar" id="siteBar"></div>
+  </header>
+  <div class="error" id="error" role="alert"></div>
+
+  <div class="about">
+    <figure class="portrait" id="portrait" hidden>
+      <img id="photo" alt="Der Entwickler von ToMateTo">
+    </figure>
+    <article class="story">
+      <h2>About me</h2>
+      <div id="text"></div>
+      <ul class="facts">
+        <li><b>Spiele erfinden:</b> eigene Figuren, andere Brettgrößen, Felder, die sich sperren lassen.</li>
+        <li><b>Der Computer lernt mit:</b> jedes Spiel übt er selbst – durch tausende Partien gegen sich.</li>
+        <li><b>Zuhause gehostet:</b> die Seite läuft auf einem kleinen Raspberry Pi.</li>
+      </ul>
+      <div class="row">
+        <a class="btn primary" href="/play">Gegen die Engine spielen</a>
+        <a class="btn" href="/">Zum Engine-Turnier</a>
+      </div>
+    </article>
+  </div>
+</div>
+
+<script src="/static/config.js"></script>
+<script src="/static/lang-en.js"></script>
+<script src="/static/i18n.js"></script>
+<script src="/static/site.js"></script>
+<script src="/static/levy.js"></script>
+<script>
+'use strict';
+(async function start(){
+  await Site.ready;
+  let about;
+  try{ about = await Site.request('/api/about'); }
+  catch(e){ document.getElementById('error').textContent = e.message; return; }
+  const box = document.getElementById('text');
+  for (const paragraph of about.text.split(/\n\s*\n/)){
+    if (paragraph.trim()) box.appendChild(Site.node('p', I18N.server(paragraph.trim())));
+  }
+  if (about.photo){
+    document.getElementById('photo').src = '/about/photo?v=' + encodeURIComponent(about.photo_version);
+    document.getElementById('portrait').hidden = false;
+  }
+})();
+</script>
+</body>
+</html>

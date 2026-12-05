@@ -1,0 +1,314 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<link rel="icon" href="/favicon.ico?v=2" sizes="32x32">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ToMateTo – Analyse</title>
+<link rel="stylesheet" href="/static/common.css">
+<link rel="stylesheet" href="/static/site.css">
+<style>
+.top .sitebar{flex:1 1 320px}
+.layout{display:flex;flex-wrap:wrap;gap:22px;align-items:flex-start}
+aside{flex:1 1 320px;min-width:min(100%,280px);max-width:520px;display:flex;flex-direction:column;gap:14px}
+.nav{display:flex;align-items:center;gap:6px;margin-top:10px;width:0;min-width:100%}
+.nav span{flex:1;text-align:center;font-size:.92rem;color:var(--muted)}
+#preview{margin-top:8px;background:var(--gold);color:#1a1613;border-radius:8px;padding:8px 12px;width:0;min-width:100%;
+  display:flex;flex-wrap:wrap;gap:8px;align-items:center;font-weight:700}
+#preview .btn{color:#1a1613;border-color:#1a1613}
+.line{display:flex;gap:10px;align-items:flex-start;padding:9px 0;border-top:1px solid var(--line)}
+.line:first-child{border-top:0}
+.line .score{flex:none;min-width:4.6em;text-align:center;border-radius:7px;padding:4px 6px;font:700 .95rem system-ui,sans-serif;
+  background:#f4f1e8;color:#16130f}
+.line .score.black{background:#26201d;color:#f4f1e8;border:1px solid rgba(255,255,255,.3)}
+.line .rank{flex:none;width:1.4em;color:var(--muted);padding-top:4px}
+.line .moves{display:flex;flex-wrap:wrap;gap:4px 6px;min-width:0}
+.line .moves button{background:var(--panel);color:var(--paper);border:1px solid var(--line);border-radius:6px;padding:3px 8px;
+  cursor:pointer;font-size:.92rem}
+.line .moves button:hover,.line .moves button:focus-visible{border-color:var(--gold)}
+.line .moves button[aria-pressed="true"]{background:var(--gold);color:#16130f;font-weight:700}
+.line.played{background:rgba(245,208,66,.08)}
+#history{max-height:260px;overflow:auto;font:.9rem/1.8 ui-monospace,Menlo,Consolas,monospace;color:var(--muted)}
+#history .move-link.here{background:var(--gold);color:#16130f}
+#games a{display:block;color:var(--paper);text-decoration:none;padding:9px 6px;border-bottom:1px solid var(--line)}
+#games a:hover{background:var(--panel)}
+#games small{display:block;color:var(--muted)}
+.tag{display:inline-block;border:1px solid var(--line);border-radius:999px;padding:0 8px;margin-right:6px;font-size:.78rem}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header class="top">
+    <div class="sitebar" id="siteBar"></div>
+  </header>
+  <div class="error" id="error" role="alert"></div>
+
+  <section class="panel" id="listPanel" hidden>
+    <h2>Partien analysieren</h2>
+    <p class="hint">Hier stehen deine beendeten Partien und deine Engine-Duelle. Laufende Partien kann man nicht analysieren.</p>
+    <div id="games"></div>
+  </section>
+
+  <div class="layout" id="layout" hidden>
+    <div class="board-side">
+      <div class="board-box">
+        <div class="board" id="board" role="grid" aria-label="Spielbrett"></div>
+        <div id="chooser" role="dialog" aria-label="Zug wählen" hidden>
+          <div class="box"><div id="chooserTitle"></div><div class="choices" id="choices"></div></div>
+        </div>
+      </div>
+      <div class="nav">
+        <button type="button" class="btn small" id="toStart" aria-label="Zum Anfang der Partie" title="Zum Anfang der Partie">⏮</button>
+        <button type="button" class="btn small" id="back" aria-label="Einen Halbzug zurück ansehen" title="Einen Halbzug zurück ansehen">◀</button>
+        <span id="plyLabel" aria-live="polite"></span>
+        <button type="button" class="btn small" id="forward" aria-label="Einen Halbzug vor" title="Einen Halbzug vor">▶</button>
+        <button type="button" class="btn small" id="toEnd" aria-label="Zum Ende der Partie" title="Zum Ende der Partie">⏭</button>
+        <button type="button" class="btn small" id="flip">Brett drehen</button>
+      </div>
+      <div id="preview" hidden>
+        <span id="previewText"></span>
+        <button type="button" class="btn small" id="closePreview">Zurück zur Stellung</button>
+      </div>
+    </div>
+
+    <aside>
+      <h2 id="title">Analyse</h2>
+      <p class="hint" id="players"></p>
+      <section class="panel">
+        <h2>Die besten Züge</h2>
+        <p class="hint" id="toMove"></p>
+        <div id="lines" aria-live="polite"></div>
+        <p class="hint" id="played" hidden></p>
+        <p class="hint" id="engine" hidden></p>
+        <p class="hint">Bewertung aus Sicht von Weiß in Bauern (+ gut für Weiß, − gut für Schwarz, M3 = Matt in 3). Tipp: Klicke einen Zug an, um die Variante auf dem Brett zu sehen.</p>
+      </section>
+      <section class="panel">
+        <h2>Züge</h2>
+        <div id="history"></div>
+      </section>
+      <a class="btn" href="/analyse">← Alle Partien</a>
+    </aside>
+  </div>
+</div>
+
+<script src="/static/config.js"></script>
+<script src="/static/lang-en.js"></script>
+<script src="/static/i18n.js"></script>
+<script src="/static/pieces.js"></script>
+<script src="/static/pieceinfo.js"></script>
+<script src="/static/board.js"></script>
+<script src="/static/site.js"></script>
+<script src="/static/engine-view.js"></script>
+<script>
+'use strict';
+const $ = id => document.getElementById(id);
+const params = new URLSearchParams(location.search);
+const source = params.get('source'), gameId = +params.get('id') || 0;
+let game = null;              // Angaben zur Partie
+let ply = 0;                  // gezeigte Stellung
+let preview = null;           // {line, step}: eine Variante wird angesehen
+const positions = new Map();  // ply -> Stellung
+const results = new Map();    // ply -> Analyse oder {error}
+let wantedPly = null, analysing = false, timer = null;
+
+const board = VariantBoard({
+  board:$('board'), chooser:$('chooser'), chooserTitle:$('chooserTitle'), choices:$('choices'),
+  info:null, onMove: () => {}
+});
+const base = () => '/api/analysis/' + source + '/' + gameId;
+const definition = () => I18N.definition(game.definition, game.definition.name);
+const moveText = entry => I18N.moveText(entry, game.definition.name);
+const gameName = () => game.chess ? t('Schach') : game.title;
+
+function draw(){
+  const position = positions.get(ply);
+  if (!position) return;
+  const result = results.get(ply);
+  if (preview && result && result.lines){
+    const step = result.lines[preview.line].steps[preview.step];
+    board.show(definition(), step.state, { last: step.move, mine:null });
+  } else {
+    board.show(definition(), position.state, { last: position.last, mine:null });
+  }
+  $('preview').hidden = !preview;
+  if (preview) $('previewText').textContent =
+    t('Vorschau: Variante {line}, Zug {step}', { line: preview.line + 1, step: preview.step + 1 });
+}
+
+function renderNav(){
+  $('toStart').disabled = $('back').disabled = ply === 0;
+  $('forward').disabled = $('toEnd').disabled = ply === game.total;
+  $('plyLabel').textContent = t('Nach {ply} von {total} Halbzügen', { ply, total: game.total });
+  for (const button of $('history').querySelectorAll('.move-link'))
+    button.classList.toggle('here', +button.dataset.ply === ply);
+}
+
+// "12. Sf3", "12… Sc6": die Zugnummern der Variante
+function numbered(step, index){
+  const absolute = ply + index, number = Math.floor(absolute / 2) + 1;
+  const text = moveText(step.text);
+  if (absolute % 2 === 0) return number + '. ' + text;
+  return index === 0 ? number + '… ' + text : text;
+}
+
+function renderLines(){
+  const box = $('lines');
+  box.textContent = '';
+  const result = results.get(ply);
+  const position = positions.get(ply);
+  $('toMove').textContent = !position || (result && result.over) ? ''
+    : position.state.turn === 'w' ? t('Weiß ist am Zug.') : t('Schwarz ist am Zug.');
+  $('played').hidden = $('engine').hidden = true;
+  if (!result){ box.appendChild(Site.node('p', t('Analysiere …'), 'hint')); return; }
+  if (result.error){ box.appendChild(Site.node('p', result.error, 'hint')); return; }
+  if (result.over){
+    box.appendChild(Site.node('p', t('Hier ist die Partie zu Ende: {result}', { result: Site.reason(result.over) }), 'hint'));
+    return;
+  }
+  if (!result.lines.length){ box.appendChild(Site.node('p', t('Keine Züge gefunden.'), 'hint')); return; }
+  result.lines.forEach((line, i) => {
+    const row = Site.node('div', undefined, 'line' + (result.played && result.played.rank === i + 1 ? ' played' : ''));
+    row.appendChild(Site.node('span', (i + 1) + '.', 'rank'));
+    const black = line.score.mate !== undefined ? line.score.mate < 0 : line.score.cp < 0;
+    row.appendChild(Site.node('span', EngineView.score(line.score), 'score' + (black ? ' black' : '')));
+    const moves = Site.node('div', undefined, 'moves');
+    line.steps.forEach((step, k) => {
+      const button = Site.node('button', numbered(step, k));
+      button.type = 'button';
+      button.setAttribute('aria-pressed', !!preview && preview.line === i && preview.step === k);
+      button.addEventListener('click', () => {
+        preview = { line: i, step: k };
+        draw();
+        renderLines();
+      });
+      moves.appendChild(button);
+    });
+    row.appendChild(moves);
+    box.appendChild(row);
+  });
+  if (result.played){
+    const move = moveText(game.history[result.played.ply - 1]);
+    $('played').hidden = false;
+    $('played').textContent = result.played.rank
+      ? t('In der Partie gespielt: {move} – Platz {rank} der besten Züge.', { move, rank: result.played.rank })
+      : t('In der Partie gespielt: {move} – nicht unter den besten drei.', { move });
+  }
+  const depth = Math.max(...result.lines.map(line => line.depth));
+  $('engine').hidden = false;
+  $('engine').textContent = t('Suchtiefe {depth}', { depth }) + ' · ' + I18N.server(result.engine);
+}
+
+async function pump(){
+  if (analysing) return;
+  analysing = true;
+  while (wantedPly !== null){
+    const target = wantedPly;
+    wantedPly = null;
+    if (results.has(target) && !results.get(target).error) continue;
+    try{
+      results.set(target, await Site.request(base() + '/at/' + target, {}));
+    }catch(e){
+      if (e.status === 429){          // die vorige Analyse rechnet noch
+        if (wantedPly === null) wantedPly = target;
+        await new Promise(resolve => setTimeout(resolve, 1500));
+        continue;
+      }
+      results.set(target, { error: e.message });
+    }
+    if (target === ply){ renderLines(); draw(); }
+  }
+  analysing = false;
+}
+
+async function go(target){
+  target = Math.max(0, Math.min(game.total, target));
+  ply = target;
+  preview = null;
+  renderNav();
+  renderLines();
+  if (!positions.has(target)){
+    try{ positions.set(target, await Site.request(base() + '/at/' + target)); }
+    catch(e){ $('error').textContent = e.message; return; }
+  }
+  if (ply !== target) return;
+  draw();
+  renderLines();
+  // erst, wenn man kurz stehen bleibt: Blaettern soll nicht jede Stellung rechnen
+  clearTimeout(timer);
+  timer = setTimeout(() => { wantedPly = ply; pump(); }, 350);
+}
+
+function renderHistory(){
+  const box = $('history');
+  box.textContent = '';
+  if (!game.history.length){ box.textContent = t('Noch keine Züge.'); return; }
+  for (let i = 0; i < game.history.length; i += 2){
+    const row = Site.node('div', (i / 2 + 1) + '. ');
+    for (const k of [i, i + 1]){
+      if (game.history[k] === undefined) continue;
+      const button = Site.node('button', moveText(game.history[k]), 'move-link');
+      button.type = 'button';
+      button.dataset.ply = k + 1;
+      button.addEventListener('click', () => go(k + 1));
+      row.append(button, ' ');
+    }
+    box.appendChild(row);
+  }
+}
+
+const KINDS = { match: t('Gegen Menschen'), engine: t('Gegen den Computer'), duel: t('Engine-Duell') };
+
+async function showList(){
+  $('listPanel').hidden = false;
+  const data = await Site.request('/api/analysis');
+  const box = $('games');
+  if (!data.games.length){
+    box.appendChild(Site.node('p', t('Noch keine beendeten Partien.'), 'hint'));
+    return;
+  }
+  for (const entry of data.games){
+    const link = Site.node('a');
+    link.href = '/analyse?source=' + entry.source + '&id=' + entry.id;
+    link.append(Site.node('span', KINDS[entry.source], 'tag'),
+      I18N.gameName(entry.title === 'Schach' ? 'Standardschach' : entry.title) + ': ' +
+      I18N.server(entry.white) + ' – ' + I18N.server(entry.black));
+    const when = new Date(entry.when * 1000).toLocaleString(I18N.english ? 'en' : 'de');
+    link.append(Site.node('small', [entry.winner || entry.reason ? EngineView.result(entry.winner, entry.reason) : '',
+      t('{n} Halbzüge', { n: entry.ply }), when].filter(Boolean).join(' · ')));
+    box.appendChild(link);
+  }
+}
+
+$('toStart').addEventListener('click', () => go(0));
+$('back').addEventListener('click', () => go(ply - 1));
+$('forward').addEventListener('click', () => go(ply + 1));
+$('toEnd').addEventListener('click', () => go(game.total));
+$('flip').addEventListener('click', () => board.flip());
+$('closePreview').addEventListener('click', () => { preview = null; draw(); renderLines(); });
+document.addEventListener('keydown', event => {
+  if (!game || event.ctrlKey || event.metaKey || event.altKey) return;
+  if (event.key === 'ArrowLeft') go(ply - 1);
+  else if (event.key === 'ArrowRight') go(ply + 1);
+  else if (event.key === 'Escape' && preview){ preview = null; draw(); renderLines(); }
+  else return;
+  event.preventDefault();
+});
+
+(async function start(){
+  await Site.ready;
+  if (!Site.user){ location.href = Site.loginUrl(); return; }
+  try{
+    if (!source || !gameId){ await showList(); return; }
+    game = await Site.request(base());
+  }catch(e){ $('error').textContent = e.message; return; }
+  $('layout').hidden = false;
+  $('title').textContent = t('Analyse: {game}', { game: gameName() });
+  const names = t('Weiß: {name}', { name: I18N.server(game.players.w) }) + ' · ' +
+    t('Schwarz: {name}', { name: I18N.server(game.players.b) });
+  $('players').textContent = game.winner || game.reason ? names + ' · ' + EngineView.result(game.winner, game.reason) : names;
+  renderHistory();
+  go(+params.get('ply') || 0);
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,11 @@
+#!/usr/bin/env bash
+# Vor jedem Commit: Black-Box-Tests der Website (website/tests/run_e2e.sh).
+# Notfalls überspringen: git commit --no-verify
+set -e
+ROOT="$(git rev-parse --show-toplevel)"
+if [ "$(uname -s)" != "Linux" ]; then
+    # Commit aus Windows heraus: Tests in WSL ausführen
+    exec wsl.exe -d ubuntu -- bash -c "cd /home/MyProjects/toMateTo && website/tests/run_e2e.sh"
+fi
+echo "[pre-commit] Website-Tests laufen …"
+exec "$ROOT/website/tests/run_e2e.sh"
