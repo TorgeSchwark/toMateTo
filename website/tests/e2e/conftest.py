@@ -8,6 +8,7 @@ leerer Datenbank, damit echte Konten und Partien nie berührt werden.
 from __future__ import annotations
 
 import os
+import re
 import shutil
 import socket
 import subprocess
@@ -180,7 +181,7 @@ def make_user(new_page, server):
         page = new_page()
         user = User(name=name or new_name(), page=page, server=srv)
         register(page, srv, user.name, user.password)
-        expect(page).to_have_url(srv.url("/play"), timeout=10_000)
+        expect(page).to_have_url(re.compile(re.escape(srv.url("/play")) + r"(\?.*)?$"), timeout=10_000)   # die Seite setzt selbst ?id=… dazu
         return user
 
     return _make

@@ -93,6 +93,14 @@ struct PieceFeature {
 void extract_features(const VariantTables& t, const vmg::Position& p, std::vector<PieceFeature>& out,
                       float* globals);
 
+// Koenigsfelder je Farbe, so wie extract_features sie braucht
+struct RoyalSquares {
+    int square[2][vmg::kMaxRoyalsPerSide * 4];
+    int count[2] = {0, 0};
+};
+// Die eine Figur auf `sq` wie in extract_features, nur dass side ihre FARBE ist
+PieceFeature piece_feature(const VariantTables& t, const vmg::Cell& c, int sq, const RoyalSquares& royals);
+
 // Handgeschriebene Bewertung aus Sicht der Seite am Zug (Centibauern). Das ist
 // auch der Vorgabewert der Netze ("residual") - sie darf sich nie aendern,
 // sonst passen die trainierten Netze nicht mehr.

@@ -1,25 +1,37 @@
-/* Gemeinsames Design der Seiten "Eigene Spiele", "Editor" und "Admin" -
-   gleiche Farben wie das Spiel gegen die Engine (index.html). */
+/* Gemeinsames Design aller Seiten - gleiche Farben wie das Spiel gegen die Engine (index.html). */
 :root{
-  --leaf-deep:#1c2b21;
-  --leaf:#5f8f45;
-  --leaf-pale:#e6eed6;
+  --leaf-deep:#37261a;          /* Grundton der Seite: warmes Anthrazit */
+  --leaf:#b58863;               /* Brett: dunkle Felder (Holz) */
+  --leaf-pale:#f0d9b5;          /* Brett: helle Felder (Holz) */
   --tomato:#e5383b;
   --tomato-soft:rgba(229,56,59,.45);
-  --paper:#f4f1e8;
-  --muted:#a9b8a3;
-  --gold:#f5d042;
+  --paper:#fbeed9;              /* Schrift: warmes Weiss */
+  --muted:#d0b08b;
+  --gold:#e39a58;--gold-fill:#d68a45;             /* Honiggelb: Hervorhebungen */
+  --good:#4cc38a;               /* Blattgruen: online, Sieg, geloest */
   --move:#1f6feb;
-  --panel:rgba(255,255,255,.06);
-  --line:rgba(255,255,255,.18);
+  --panel:rgba(255,220,178,.065);
+  --panel-line:rgba(255,220,178,.09);
+  --line:rgba(255,220,178,.15);
+  --menu-bg:#4b3727;
+  --shadow:0 10px 30px rgba(0,0,0,.30);
 }
 *{box-sizing:border-box}
 html,body{margin:0}
 body{
-  background:linear-gradient(135deg,#000 0%,var(--leaf-deep) 100%) fixed;
-  background-color:var(--leaf-deep);
+  /* Grunddesign "Anthrazit und Holz": warmes Anthrazit, oben ein schwacher Holzschimmer.
+     --page-bg/--glow-*: das Farbschema eines Profils (site.js applyTheme, nur auf der Profilseite) */
+  background:
+    radial-gradient(1200px 600px at 15% -15%, var(--glow-1,rgba(230,142,58,.28)), transparent 60%),
+    radial-gradient(900px 600px at 105% 0%, var(--glow-2,rgba(232,70,50,.12)), transparent 58%),
+    radial-gradient(1000px 700px at 50% 115%, var(--glow-3,rgba(138,72,26,.30)), transparent 60%),
+    var(--page-bg,var(--leaf-deep));
+  background-attachment:fixed;
+  background-color:var(--page-bg,var(--leaf-deep));
+  transition:background-color .3s;
   color:var(--paper);
-  font-family:"Iowan Old Style","Palatino Linotype",Palatino,Georgia,serif;
+  font-family:"Segoe UI Variable Text","Segoe UI",system-ui,-apple-system,Roboto,"Helvetica Neue",Arial,sans-serif;
+  line-height:1.45;
   min-height:100vh;
   padding:16px clamp(12px,3vw,32px) 48px;
 }
@@ -31,32 +43,37 @@ body{
 nav{display:flex;flex-wrap:wrap;gap:6px}
 nav a{color:var(--paper);text-decoration:none;padding:6px 12px;border-radius:999px;border:1px solid var(--line);font-size:.95rem}
 nav a:hover{background:var(--panel)}
-nav a[aria-current="page"]{background:var(--paper);color:var(--leaf-deep);font-weight:700}
+nav a[aria-current="page"]{background:var(--gold-fill);color:#2a1406;border-color:var(--gold);font-weight:700}
 
 h2{font-size:1.2rem;margin:0 0 10px}
 h3{font-size:1rem;margin:16px 0 8px;color:var(--muted);font-weight:400}
-.panel{background:var(--panel);border-radius:10px;padding:14px 16px}
+.panel{background:var(--panel);border:1px solid var(--panel-line);border-radius:16px;padding:16px 18px;box-shadow:var(--shadow)}
 .hint{color:var(--muted);font-size:.92rem;margin:6px 0}
 .hint a,.lead a{color:var(--gold)}
-.error{background:var(--tomato);color:#fff;border-radius:8px;padding:10px 14px;margin:10px 0}
+.error{background:var(--tomato);color:#fff;border-radius:12px;padding:10px 14px;margin:10px 0}
 .error:empty{display:none}
 [hidden]{display:none !important}
 
 button,input,select{font:inherit}
 .btn{
-  font-weight:700;padding:9px 16px;border-radius:8px;cursor:pointer;
-  border:1px solid rgba(255,255,255,.3);background:transparent;color:var(--paper);
-  text-decoration:none;display:inline-block;
+  font-weight:700;padding:9px 16px;border-radius:10px;cursor:pointer;
+  border:1px solid rgba(255,220,178,.22);background:rgba(255,220,178,.04);color:var(--paper);
+  text-decoration:none;display:inline-block;transition:background .15s,filter .15s,transform .08s;
 }
-.btn.primary{background:var(--tomato);border-color:var(--tomato);color:#fff}
+.btn:hover:not(:disabled){background:rgba(255,220,178,.11)}
+.btn:active:not(:disabled){transform:translateY(1px)}
+.btn.primary{background:linear-gradient(180deg,#f25a57,#e5383b);border-color:transparent;color:#fff;
+  box-shadow:0 4px 14px rgba(229,56,59,.32)}
+.btn.primary:hover:not(:disabled){background:linear-gradient(180deg,#f46b68,#e9474a)}
 .btn.small{padding:4px 10px;font-size:.88rem}
 .btn:disabled{opacity:.45;cursor:not-allowed}
 .row{display:flex;flex-wrap:wrap;gap:10px;align-items:center}
 
 button:focus-visible,input:focus-visible,select:focus-visible,a:focus-visible{outline:2px solid var(--gold);outline-offset:2px}
 
-input[type=text],input[type=password],input[type=email],input[type=number],select{
-  background:var(--paper);color:#1a1613;border:0;border-radius:7px;padding:8px 10px;
+input[type=text],input[type=password],input[type=email],input[type=number],input[type=search],textarea,select{
+  background:#2a1c12;color:var(--paper);border:1px solid rgba(255,220,178,.24);border-radius:10px;padding:8px 11px;
+  color-scheme:dark;
 }
 input[type=number]{width:5.2em}
 label.field{display:flex;flex-direction:column;gap:4px;font-size:.9rem;color:var(--muted)}
@@ -64,12 +81,12 @@ label.field{display:flex;flex-direction:column;gap:4px;font-size:.9rem;color:var
 .seg{display:inline-flex;flex-wrap:wrap;border-radius:8px;overflow:hidden;border:1px solid var(--line)}
 .seg button{background:transparent;color:var(--paper);border:0;padding:8px 12px;cursor:pointer}
 .seg button+button{border-left:1px solid var(--line)}
-.seg button[aria-pressed="true"]{background:var(--paper);color:var(--leaf-deep);font-weight:700}
+.seg button[aria-pressed="true"]{background:var(--gold-fill);color:#2a1406;font-weight:700}
 
 /* An/Aus-Schalter */
 .switch{display:flex;align-items:center;gap:10px;cursor:pointer;padding:5px 0;user-select:none}
-.switch input{appearance:none;flex:none;width:42px;height:24px;border-radius:999px;background:#51604f;position:relative;cursor:pointer;margin:0;transition:background .15s}
-.switch input::after{content:"";position:absolute;width:18px;height:18px;border-radius:50%;background:#fff;top:3px;left:3px;transition:left .15s}
+.switch input{appearance:none;flex:none;width:42px;height:24px;border-radius:999px;background:#5c5149;position:relative;cursor:pointer;margin:0;transition:background .15s}
+.switch input::after{content:"";position:absolute;width:18px;height:18px;border-radius:50%;background:var(--paper);top:3px;left:3px;transition:left .15s}
 .switch input:checked{background:var(--tomato)}
 .switch input:checked::after{left:21px}
 .switch small{display:block;color:var(--muted);font-size:.82rem}
@@ -92,7 +109,7 @@ label.field{display:flex;flex-direction:column;gap:4px;font-size:.9rem;color:var
   --cell:min(72px, calc((100vw - 56px) / var(--cols)), calc(74vh / var(--rows)));
   display:grid;width:max-content;max-width:100%;
   grid-template-columns:repeat(var(--cols), var(--cell));grid-auto-rows:var(--cell);
-  border-radius:6px;overflow:hidden;box-shadow:0 0 0 4px #0f1a13, 0 14px 34px rgba(0,0,0,.45);
+  border-radius:6px;overflow:hidden;box-shadow:0 0 0 4px #2a1b10, 0 14px 34px rgba(0,0,0,.45);
   user-select:none;
 }
 .cell{position:relative;border:0;margin:0;padding:6%;cursor:default;background:var(--leaf-pale)}
@@ -105,20 +122,28 @@ label.field{display:flex;flex-direction:column;gap:4px;font-size:.9rem;color:var
 .scroll-x{overflow-x:auto;padding:6px}
 
 table{width:100%;border-collapse:collapse;font-size:.9rem;font-family:system-ui,sans-serif}
-th,td{text-align:left;padding:6px 10px;border-bottom:1px solid #2a3341;vertical-align:top}
+th,td{text-align:left;padding:6px 10px;border-bottom:1px solid var(--line);vertical-align:top}
 th{color:var(--muted);text-transform:uppercase;font-size:.7rem;letter-spacing:.04em}
 code{word-break:break-all;font-size:.82rem;color:var(--muted)}
 
 /* Spielbrett mit Zugmarken und Rueckfrage (board.js) */
 .board .cell.can,.board .cell.mine,.board .cell.theirs{cursor:pointer}
 .cell.last::before,.cell.selected::before,.cell.check::before,.cell.partner::before{content:"";position:absolute;inset:0;pointer-events:none}
-.cell.last::before{background:rgba(245,208,66,.38)}
-.cell.selected::before{background:rgba(245,208,66,.72)}
+.cell.hint::before{content:"";position:absolute;inset:0;pointer-events:none;background:rgba(62,207,142,.6)}
+/* Blind-Modus: Felder, die keine eigene Figur erreicht, liegen im Nebel */
+.cell.fog::after{content:"";position:absolute;inset:0;pointer-events:none;z-index:3;
+  background:repeating-linear-gradient(135deg,rgba(42,27,16,.93) 0 7px,rgba(58,38,22,.93) 7px 14px)}
+.board .cell.fog{cursor:default}
+.cell.fog .coord{z-index:4;color:rgba(251,238,217,.5)}
+/* Lokal am Tisch: die schwarzen Figuren schauen zum Spieler gegenueber */
+.cell.upside .pc{transform:rotate(180deg)}
+.cell.last::before{background:rgba(155,199,0,.42)}
+.cell.selected::before{background:rgba(255,196,0,.62)}
 .cell.check::before{background:radial-gradient(circle,var(--tomato) 0%,var(--tomato-soft) 55%,transparent 75%)}
 .cell.partner::before{box-shadow:inset 0 0 0 4px #8b5cf6}
 .cell .pc{position:relative;z-index:1}
 .cell .hl{position:absolute;pointer-events:none;z-index:2;border-radius:50%}
-.cell .hl.dot{width:28%;height:28%;left:36%;top:36%;background:rgba(15,30,20,.42)}
+.cell .hl.dot{width:28%;height:28%;left:36%;top:36%;background:rgba(40,24,10,.38)}
 .cell .hl.ring{inset:4%;border:4px solid rgba(25,10,8,.82)}
 .cell .hl.special{width:34%;height:34%;left:33%;top:33%;border-radius:4px;transform:rotate(45deg);background:#8b5cf6}
 .cell .hl.ghost{width:46%;height:46%;left:27%;top:27%;border:2px dashed rgba(31,111,235,.95)}
@@ -129,25 +154,34 @@ code{word-break:break-all;font-size:.82rem;color:var(--muted)}
 .cell .hl.closed.of-chosen{box-shadow:inset 0 0 0 3px #4338ca;
   background:repeating-linear-gradient(135deg,rgba(67,56,202,.75) 0 4px,transparent 4px 9px)}
 .cell .hl.ring.own{border-style:dashed;border-color:#7f1d1d}
-/* Abwehrfeld: ein kleiner Schild (nur auf leeren Feldern wirksam) */
-.cell .hl.warded{inset:auto;width:38%;height:42%;left:31%;top:29%;z-index:1;
-  border:2px solid #b45309;background:rgba(251,191,36,.55);border-radius:30% 30% 50% 50% / 20% 20% 65% 65%}
-.cell .hl.warded.of-chosen{border-width:3px;background:rgba(251,191,36,.85)}
+/* Abwehrfeld: ein Schild in der Farbe des Teams, das abwehrt (nur auf leeren Feldern wirksam): hell = Weiss,
+   dunkel = Schwarz, geteilt = beide */
+:root{
+  --shield-w:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 26'%3E%3Cpath fill='%23fff6e4' stroke='%232b1a0e' stroke-width='2.4' d='M12 1.5L22 5v7.5c0 6-4.2 10.1-10 12-5.8-1.9-10-6-10-12V5z'/%3E%3C/svg%3E");
+  --shield-b:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 26'%3E%3Cpath fill='%232b1a0e' stroke='%23fff6e4' stroke-width='2.4' d='M12 1.5L22 5v7.5c0 6-4.2 10.1-10 12-5.8-1.9-10-6-10-12V5z'/%3E%3C/svg%3E");
+  --shield-both:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 26'%3E%3Cpath fill='%23fff6e4' d='M12 1.5L2 5v7.5c0 6 4.2 10.1 10 12z'/%3E%3Cpath fill='%232b1a0e' d='M12 1.5L22 5v7.5c0 6-4.2 10.1-10 12z'/%3E%3Cpath fill='none' stroke='%23d97706' stroke-width='2.4' d='M12 1.5L22 5v7.5c0 6-4.2 10.1-10 12-5.8-1.9-10-6-10-12V5z'/%3E%3C/svg%3E");
+}
+.cell .hl.warded{inset:auto;width:46%;height:50%;left:27%;top:25%;z-index:1;border-radius:0;
+  background:var(--shield-w) center / contain no-repeat}
+.cell .hl.warded.team-b{background-image:var(--shield-b)}
+.cell .hl.warded.team-both{background-image:var(--shield-both)}
+.cell .hl.warded.of-chosen{filter:drop-shadow(0 0 2px #f59e0b) drop-shadow(0 0 3px #f59e0b)}
 /* Eckzeichen statt Raute: die Raute heisst schon Rochade / en passant */
 .cell .hl.morph{width:34%;height:34%;right:3%;top:3%;display:flex;align-items:center;justify-content:center;
   background:#0d9488;box-shadow:0 0 0 2px #fff;z-index:3}
 .cell .hl.morph::after{content:"⇄";color:#fff;font:700 calc(var(--cell,60px) * .24)/1 system-ui,sans-serif}
 .legend-ext{display:block}
 .legend-ext i{display:inline-block;width:1.1em;height:1.1em;vertical-align:-.2em;margin-right:3px;font-style:normal}
-.legend-ext i.closed{background:repeating-linear-gradient(135deg,rgba(120,110,235,.95) 0 2px,#e8eed8 2px 5px)}
+.legend-ext i.closed{background:repeating-linear-gradient(135deg,rgba(120,110,235,.95) 0 2px,#f0d9b5 2px 5px)}
 .legend-ext i.own{border:2px dashed #f87171;border-radius:50%;box-sizing:border-box}
-.legend-ext i.warded{border:2px solid #f59e0b;background:rgba(251,191,36,.6);box-sizing:border-box;border-radius:30% 30% 50% 50% / 20% 20% 65% 65%}
+.legend-ext i.warded{background:var(--shield-w) center / contain no-repeat;vertical-align:-.25em}
+.legend-ext i.warded.team-b{background-image:var(--shield-b)}
 .legend-ext i.morph{background:#0d9488;color:#fff;border-radius:50%;text-align:center;font:700 .8em/1.4 system-ui,sans-serif}
 
-#chooser{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;background:rgba(15,26,19,.74);border-radius:6px;z-index:5}
-#chooser .box{background:var(--paper);color:#1a1613;border-radius:10px;padding:14px;max-width:92%;max-height:90%;overflow:auto}
+#chooser{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;background:rgba(35,22,12,.78);border-radius:6px;z-index:5}
+#chooser .box{background:var(--menu-bg);color:var(--paper);border:1px solid var(--line);border-radius:10px;padding:14px;max-width:92%;max-height:90%;overflow:auto}
 #chooser .choices{display:flex;flex-wrap:wrap;gap:8px;margin-top:8px}
-#chooser button{min-width:72px;border:0;border-radius:8px;background:var(--leaf-pale);cursor:pointer;padding:8px;display:flex;flex-direction:column;align-items:center;gap:4px;color:#1a1613}
+#chooser button{min-width:72px;border:0;border-radius:8px;background:var(--leaf);cursor:pointer;padding:8px;display:flex;flex-direction:column;align-items:center;gap:4px;color:#1a1613}
 #chooser button:hover,#chooser button:focus-visible{background:var(--gold)}
 #chooser .big{width:48px;height:48px}
 .board-side{flex:0 1 auto;min-width:min(100%,380px);max-width:100%}
@@ -170,10 +204,10 @@ code{word-break:break-all;font-size:.82rem;color:var(--muted)}
 .review span{flex:1;text-align:center;font-size:.92rem;color:var(--muted)}
 .review.past span{color:#1a1613;background:var(--gold);border-radius:6px;padding:4px 6px;font-weight:700}
 .move-link{background:none;border:0;padding:0 3px;font:inherit;color:inherit;cursor:pointer;border-radius:4px}
-.move-link:hover,.move-link:focus-visible{background:rgba(245,208,66,.22);color:var(--paper)}
+.move-link:hover,.move-link:focus-visible{background:rgba(227,154,88,.22);color:var(--paper)}
 
 /* Anzeige unter dem Brett (pieceinfo.js); so breit wie die Brettspalte */
-.piece-info{width:0;min-width:100%;margin-top:14px;background:var(--panel);border-radius:10px;padding:12px 14px}
+.piece-info{width:0;min-width:100%;margin-top:14px;background:var(--panel);border:1px solid var(--panel-line);border-radius:16px;padding:12px 14px}
 .piece-info p{margin:4px 0}
 .piece-info h3{margin:12px 0 4px}
 .info-head{display:flex;align-items:center;gap:10px;font-size:1.15rem}
@@ -187,25 +221,43 @@ code{word-break:break-all;font-size:.82rem;color:var(--muted)}
   display:grid;grid-template-columns:repeat(var(--cols),var(--d));grid-auto-rows:var(--d);
   border-radius:4px;overflow:hidden;
 }
-.diagram i{position:relative;background:var(--leaf-pale)}
-.diagram i.dark{background:var(--leaf)}
-.diagram i.attack{background:#f3a49c}
-.diagram i.dark.attack{background:#bd4139}
-.diagram i.me{background:var(--gold)}
+.diagram i{position:relative;background-color:var(--leaf-pale)}
+.diagram i.dark{background-color:var(--leaf)}
+.diagram i.attack{background-color:#f3a49c}
+.diagram i.dark.attack{background-color:#bd4139}
+.diagram i.me{background-color:var(--gold)}
 .diagram i.me .pc{width:100%;height:100%}
-.diagram i.dot::after,.diagram i.jump::after{content:"";position:absolute;inset:31%;background:#142318}
+.diagram i.dot::after,.diagram i.jump::after{content:"";position:absolute;inset:31%;background:#3a2614}
+.piece-info .traits{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}
+.piece-info .traits .badge{font-size:.75rem;border:1px solid var(--line);border-radius:999px;padding:1px 8px;color:var(--muted)}
+/* Erklaertexte nur am PC: auf dem Handy bleibt die Seite schlank */
+@media (max-width:760px){.desk-only{display:none !important}}
+@media (min-width:761px){.mob-only{display:none !important}}
+@media (max-width:760px){.piece-info .diagram-box figcaption{display:none}}
+@media (max-width:760px){.info-general .rules{display:none}}   /* Handy: keine Regel-Auflistung, nur das Zugbild */
 .diagram i.dot::after{border-radius:50%}
 .diagram i.jump::after{inset:29%;transform:rotate(45deg)}
-.diagram i.inf::before{content:"∞";position:absolute;right:0;bottom:0;font:700 calc(var(--d) * .55)/1 system-ui,sans-serif;color:#10200f}
+.diagram i.inf::before{content:"∞";position:absolute;right:0;bottom:0;font:700 calc(var(--d) * .55)/1 system-ui,sans-serif;color:#3a2614}
 .diagram i.closed{background-image:repeating-linear-gradient(135deg,rgba(38,32,110,.7) 0 3px,transparent 3px 7px)}
-.diagram i.warded{box-shadow:inset 0 0 0 2px #b45309;border-radius:25% 25% 45% 45%}
+.diagram i.warded{background-image:var(--shield-w);background-repeat:no-repeat;background-position:center;background-size:90% 90%}
+.diagram i.warded.team-b{background-image:var(--shield-b)}
+/* Zugzeichen auf einem Schild kleiner, damit die Teamfarbe des Schilds zu sehen bleibt */
+.diagram i.warded.dot::after,.diagram i.warded.jump::after{inset:38%}
+.diagram i.warded.team-b.dot::after,.diagram i.warded.team-b.jump::after{background:#fff6e4}
 
 /* Listen, die beliebig lang werden koennen: scrollen in der Liste, nicht die ganze Seite */
 .scroll-list{max-height:min(60vh,520px);overflow:auto;overscroll-behavior:contain;padding-right:4px}
 .scroll-list.short{max-height:min(40vh,320px)}
 .scroll-list.tall{max-height:min(75vh,760px)}
 .scroll-list > table{margin:0}
-.scroll-list thead th{position:sticky;top:0;background:#1d2b22;z-index:1}
+.scroll-list thead th{position:sticky;top:0;background:var(--menu-bg);z-index:1}
 
 .top{margin-bottom:18px}
 .top .sitebar{flex:1 1 100%}
+
+/* Rollbalken: schmal und eierschalenfarben (wie in site.css - die Admin-Seiten laden nur diese Datei) */
+*{scrollbar-width:thin;scrollbar-color:rgba(239,230,212,.42) transparent}
+::-webkit-scrollbar{width:10px;height:10px}
+::-webkit-scrollbar-track,::-webkit-scrollbar-corner{background:transparent}
+::-webkit-scrollbar-thumb{background:rgba(239,230,212,.38);border:2px solid transparent;border-radius:999px;background-clip:padding-box}
+::-webkit-scrollbar-thumb:hover{background:rgba(239,230,212,.58);border:2px solid transparent;background-clip:padding-box}

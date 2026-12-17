@@ -4,7 +4,8 @@
    textContent gesetzt. */
 (() => {
   const $ = id => document.getElementById(id);
-  const gameId = +new URLSearchParams(location.search).get('game') || 0;
+  let gameId = +new URLSearchParams(location.search).get('game') || 0;
+  const from = new URLSearchParams(location.search).get('from') === 'puzzles' ? 'puzzles' : '';
   const PHASES = ['early', 'mid', 'late'];
   const PHASE_NAME = { early:t('Eröffnung'), mid:t('Mittelspiel'), late:t('Endspiel') };
   const SVG = 'http://www.w3.org/2000/svg';
@@ -112,7 +113,8 @@
     for (const i of fightingTypes()){
       const v = report.types[i].phase_value;
       const change = relativeChange(i);
-      const trend = node('span', change > 0.15 ? t('▲ im Endspiel wichtiger als die anderen') : change < -0.15 ? t('▼ im Endspiel weniger wichtig als die anderen') : t('wie die anderen'),
+      const small = matchMedia('(max-width: 760px)').matches;   // Handy: nur das Zeichen, damit die Tabelle passt
+      const trend = node('span', small ? (change > 0.15 ? '▲' : change < -0.15 ? '▼' : '=') : change > 0.15 ? t('▲ im Endspiel wichtiger als die anderen') : change < -0.15 ? t('▼ im Endspiel weniger wichtig als die anderen') : t('wie die anderen'),
                          change > 0.15 ? 'up' : change < -0.15 ? 'down' : '');
       table.appendChild(row([pieceCell(i, true), ...PHASES.map(p => v[p] === null ? '–' : num(inUnits(v[p]))), trend]));
     }
@@ -356,62 +358,119 @@
   }
 
   /* ---------------- Hinweise ---------------- */
-  // Bestes Feld einer Figur in einer Phase, wenn es sich deutlich abhebt
-  function bestSquare(type, phase){
+  // Durchschnitt der Heatmap in einem Brettbereich (aus Sicht von Weiss: Reihe 0 ist hinten)
+  function zoneMean(type, phase, inside){
     const values = report.types[type].heat[phase];
-    let best = -1, low = Infinity, high = -Infinity;
+    let sum = 0, count = 0;
     values.forEach((v, i) => {
-      if (v === null) return;
-      if (v > high){ high = v; best = i; }
-      low = Math.min(low, v);
+      if (v === null || !inside(i % def.width, Math.floor(i / def.width))) return;
+      sum += v; count++;
     });
-    return best >= 0 && high - low > unit / 3 ? best : -1;
+    return count ? sum / count : null;
+  }
+  // Wie viel besser in der Mitte als am Rand, wie viel besser vorne als hinten (beide Phasen gemittelt)
+  function leanings(type, phases = ['early', 'late']){
+    const w = def.width, h = def.height, cx = (w - 1) / 2, cy = (h - 1) / 2;
+    const centre = (x, y) => Math.abs(x - cx) <= w / 4 && Math.abs(y - cy) <= h / 4;
+    const edge = (x, y) => x === 0 || x === w - 1 || y === 0 || y === h - 1;
+    const mean = list => list.reduce((s, v) => s + v, 0) / list.length;
+    const diff = (p, q) => mean(phases.map(phase => {
+      const one = zoneMean(type, phase, p), two = zoneMean(type, phase, q);
+      return one === null || two === null ? 0 : one - two;
+    }));
+    return { centre: diff(centre, edge), forward: diff((x, y) => y >= h / 2, (x, y) => y < h / 2) };
+  }
+  // Ein einzelnes Feld nur, wenn es wirklich herausragt: weit besser als alles ausserhalb seiner Nachbarschaft
+  function keySquare(type){
+    const values = report.types[type].heat.early;
+    let best = -1;
+    values.forEach((v, i) => { if (v !== null && (best < 0 || v > values[best])) best = i; });
+    if (best < 0) return -1;
+    const bx = best % def.width, by = Math.floor(best / def.width);
+    let rest = -Infinity;
+    values.forEach((v, i) => {
+      if (v === null || (Math.abs(i % def.width - bx) <= 1 && Math.abs(Math.floor(i / def.width) - by) <= 1)) return;
+      rest = Math.max(rest, v);
+    });
+    return values[best] - rest > 1.5 * unit ? best : -1;
   }
 
   function hints(){
     const out = [];
     const types = fightingTypes().sort((a, b) => report.types[b].value - report.types[a].value);
     if (types.length > 1){
-      const top = types[0], low = types[types.length - 1];
+      // Vergleich mit der Einheit (meist der Bauer), sonst mit der schwaechsten Figur, die noch etwas wert ist
+      const top = types[0], unitType = report.unit_type;
+      const usable = types.filter(x => report.types[x].value >= report.types[top].value * 0.05);
+      const low = unitType >= 0 && unitType !== top && report.types[unitType].value > 10 ? unitType : usable[usable.length - 1];
       out.push(t('Die stärkste Figur ist {top}: so viel wert wie etwa {n} × {low}.',
         { top:name(top), n:num(report.types[top].value / Math.max(report.types[low].value, 1)), low:name(low) }));
     }
     // Tauschregeln: zwei Figuren, die zusammen etwa eine dritte aufwiegen
     let trades = 0;
     for (const big of types){
-      for (let a = 0; a < types.length && trades < 3; a++)
-        for (let b = a; b < types.length && trades < 3; b++){
+      for (let a = 0; a < types.length && trades < 2; a++)
+        for (let b = a; b < types.length && trades < 2; b++){
           const x = types[a], y = types[b];
           if (x === big || y === big) continue;
           const sum = report.types[x].value + report.types[y].value, v = report.types[big].value;
           if (v > unit * 1.5 && Math.abs(sum - v) <= 0.07 * v){
-            out.push(t('Tausch-Faustregel: {a} + {b} sind etwa so viel wert wie {big}.', { a:name(x), b:name(y), big:name(big) }));
+            out.push(x === y ? t('Tausch-Faustregel: 2 × {a} sind etwa so viel wert wie {big}.', { a:name(x), big:name(big) })
+                             : t('Tausch-Faustregel: {a} + {b} sind etwa so viel wert wie {big}.', { a:name(x), b:name(y), big:name(big) }));
             trades++;
           }
         }
     }
-    for (const i of types){
-      if (phaseChange(i) === null) continue;
+    // hoechstens die drei deutlichsten Aenderungen zum Endspiel
+    const changes = types.filter(i => phaseChange(i) !== null && Math.abs(relativeChange(i)) > 0.2)
+                         .sort((a, b) => Math.abs(relativeChange(b)) - Math.abs(relativeChange(a))).slice(0, 3);
+    for (const i of changes){
       const change = relativeChange(i);
-      if (Math.abs(change) > 0.2)
-        out.push(change > 0 ? t('{piece} wird im Endspiel wichtiger als die anderen Figuren.', { piece:name(i) })
+      out.push(change > 0 ? t('{piece} wird im Endspiel wichtiger als die anderen Figuren.', { piece:name(i) })
                             : t('{piece} ist im Endspiel weniger wichtig als die anderen Figuren.', { piece:name(i) }));
     }
+    // Wo gehoeren die Figuren hin? Nur deutliche Unterschiede, als Faustregel formuliert
+    const clear = unit * 0.3;
     report.types.forEach((type, i) => {
-      const early = bestSquare(i, 'early'), late = bestSquare(i, 'late');
+      const piece = name(i);
       if (type.royal){
-        // "König (König)" waere doppelt: der Zusatz nur bei eigenem Figurennamen
-        const king = name(i) === t('König') ? name(i) : t('König ({piece})', { piece:name(i) });
-        if (early >= 0 && late >= 0)
-          out.push(t('{piece}: zu Beginn am liebsten auf {early}, im Endspiel auf {late}.',
-            { piece:king, early:squareName(early), late:squareName(late) }));
-      } else if (type.pawn){
-        out.push(t('{piece}: Der Wert steigt, je weiter die Figur vorrückt – die Heatmap zeigt, ab wo es sich lohnt.', { piece:name(i) }));
-      } else if (early >= 0){
-        out.push(late >= 0 && late !== early
-          ? t('{piece} steht früh am besten auf {early}, im Endspiel auf {late}.', { piece:name(i), early:squareName(early), late:squareName(late) })
-          : t('{piece} steht früh am besten auf {early}.', { piece:name(i), early:squareName(early) }));
+        const early = leanings(i, ['early']), late = leanings(i, ['late']);
+        const king = piece === t('König') ? piece : t('König ({piece})', { piece });
+        if (early.forward < -clear && late.centre > clear)
+          out.push(t('{piece}: zu Beginn hinten in Sicherheit halten – im Endspiel gehört er in die Mitte.', { piece:king }));
+        else if (early.forward < -clear)
+          out.push(t('{piece}: lange hinten in Sicherheit halten.', { piece:king }));
+        else if (late.centre > clear)
+          out.push(t('{piece}: im Endspiel aktiv werden und in die Mitte ziehen.', { piece:king }));
+        return;
       }
+      if (type.pawn){
+        const late = leanings(i, ['late']), early = leanings(i, ['early']);
+        if (late.forward > clear)
+          out.push(t('{piece}: je weiter vorn, desto wertvoller – im Endspiel lohnt es sich, ihn vorzuschieben.', { piece }));
+        if (early.centre > clear)
+          out.push(t('{piece}: In der Eröffnung sind die mittleren mehr wert als die am Rand.', { piece }));
+        return;
+      }
+      const lean = leanings(i);
+      const centre = lean.centre > clear ? 1 : lean.centre < -clear ? -1 : 0;
+      const forward = lean.forward > clear ? 1 : lean.forward < -clear ? -1 : 0;
+      if (centre > 0 && forward > 0)
+        out.push(t('{piece}: ab in die Mitte und nach vorne – dort ist die Figur am stärksten.', { piece }));
+      else if (centre > 0 && forward < 0)
+        out.push(t('{piece}: zentral, aber aus der eigenen Hälfte heraus spielen – nicht zu früh vorpreschen.', { piece }));
+      else if (centre > 0)
+        out.push(t('{piece} gehört in die Mitte – am Rand verliert die Figur deutlich an Kraft.', { piece }));
+      else if (centre < 0)
+        out.push(t('{piece} fühlt sich am Rand wohl – in der Mitte bringt die Figur kaum mehr.', { piece }));
+      else if (forward > 0)
+        out.push(t('{piece} wird in der gegnerischen Hälfte stark – bring die Figur nach vorne.', { piece }));
+      else if (forward < 0)
+        out.push(t('{piece} wirkt am besten aus der eigenen Hälfte heraus – nicht zu früh nach vorne.', { piece }));
+      const key = keySquare(i);
+      if (key >= 0)
+        out.push(t('{piece}: {square} ist ein echtes Schlüsselfeld – dort ist die Figur viel mehr wert als anderswo.',
+          { piece, square:squareName(key) }));
     });
     return out;
   }
@@ -419,7 +478,9 @@
   function renderTips(){
     const list = $('tips');
     list.textContent = '';
-    for (const line of hints()) list.appendChild(node('li', line));
+    // Handy: nur die drei wichtigsten Hinweise (die Liste ist nach Wichtigkeit geordnet)
+    const lines = hints();
+    for (const line of matchMedia('(max-width: 760px)').matches ? lines.slice(0, 3) : lines) list.appendChild(node('li', line));
   }
 
   /* ---------------- Siege nach Farbe ---------------- */
@@ -446,6 +507,30 @@
       { games:whole(balance.games), plies:num(balance.avg_plies) });
   }
 
+  /* ---------------- Regeln aller Figuren (Knopf oben) ---------------- */
+  function renderRules(){
+    const list = $('rulesList');
+    list.textContent = '';
+    $('rulesLegend').textContent = PieceInfo.legend(def.pieces[0]);
+    def.pieces.forEach((piece, i) => {
+      const block = node('div', undefined, 'rule-piece');
+      const head = node('h3');
+      const icon = node('span', undefined, 'icon');
+      icon.innerHTML = pieceSVG(piece.image, 'w');
+      head.append(icon, name(i));
+      block.append(head, PieceInfo.card(def, piece));
+      list.appendChild(block);
+    });
+  }
+  $('rulesToggle').addEventListener('click', () => {
+    const on = !document.body.classList.contains('rules-only');
+    document.body.classList.toggle('rules-only', on);
+    $('rulesPanel').hidden = !on;
+    $('rulesToggle').setAttribute('aria-pressed', on);
+    $('rulesToggle').textContent = on ? t('Tipps') : t('Regeln');
+    scrollTo(0, 0);
+  });
+
   /* ---------------- Laden ---------------- */
   function show(data){
     def = I18N.definition(data.game.definition, data.game.builtin ? 'Standardschach' : '-');
@@ -455,11 +540,13 @@
     unitName = unitType >= 0 ? name(unitType) : t('Bauerneinheit');
     view.type = fightingTypes().sort((a, b) => report.types[b].value - report.types[a].value)[1] ?? 0;
     const gameName = data.game.builtin ? I18N.gameName(data.game.name) : data.game.name;
-    $('title').textContent = t('{game} – Figuren entdecken', { game:gameName });
+    $('title').textContent = matchMedia('(max-width: 760px)').matches ? t('{game} – Spiel-Tipps', { game:gameName }) : t('{game} – Figuren entdecken', { game:gameName });
     document.title = 'ToMateTo – ' + gameName;
     $('summary').textContent = t('Wie stark ist jede Figur, wohin zieht sie am liebsten, und wie bewegt sie sich? Das hat der Computer beim Üben dieses Spiels gelernt.');
-    $('back').href = '/play?id=' + data.game.id;
-    $('playLink').href = data.game.builtin ? '/chess' : '/computer?game=' + data.game.id;
+    // Der Pfeil fuehrt dorthin zurueck, woher man kam: aus den Raetseln wieder ins offene Raetsel
+    if (from === 'puzzles'){ $('back').href = '/puzzles'; $('back').textContent = t('← Zum Rätsel'); }
+    else $('back').href = '/play?id=' + data.game.id;
+    $('playLink').href = data.game.builtin ? '/chess' : '/play?id=' + data.game.id;
     $('content').hidden = false;
     renderValues();
     renderTips();
@@ -468,18 +555,51 @@
     renderHeat();
     renderPhases();
     renderMobility();
+    renderRules();
   }
 
   bindSegment('phaseSeg', 'phase');
   bindSegment('modeSeg', 'mode');
   addEventListener('scroll', () => { tip.hidden = true; }, { passive:true });
 
-  (async () => {
-    await Site.ready;
+  async function load(id){
+    $('error').textContent = '';
     try{
-      show(await Site.request('/api/variants/' + gameId + '/insights'));
+      show(await Site.request('/api/variants/' + id + '/insights'));
     }catch(e){
+      $('content').hidden = true;
       $('error').textContent = e.message;
     }
+  }
+
+  // Auswahlliste oben: alle Spiele, zu denen der Computer schon etwas gelernt hat
+  async function fillPicker(){
+    const pick = $('gamePick');
+    let games = [];
+    try{ games = (await Site.request('/api/variants')).variants.filter(v => v.training && v.training.insights); }
+    catch(e){ /* dann nur das gewuenschte Spiel */ }
+    const tenByTen = games.find(v => v.name === '10x10 Chess');
+    if (!gameId) gameId = (tenByTen || games[0] || {}).id || 0;   // ohne Angabe: das 10x10
+    if (tenByTen) games = [tenByTen, ...games.filter(v => v !== tenByTen)];
+    for (const v of games){
+      const option = node('option', v.builtin ? I18N.gameName(v.name)
+        : v.name + ' (' + v.width + '×' + v.height + (v.original ? ', Original' : v.owner ? ', ' + t('von {owner}', { owner:v.owner }) : '') + ')');
+      option.value = v.id;
+      pick.appendChild(option);
+    }
+    pick.value = String(gameId);
+    pick.closest('.game-pick').hidden = games.length < 2;
+    pick.addEventListener('change', () => {
+      gameId = +pick.value;
+      history.replaceState(null, '', '/info?game=' + gameId + (from ? '&from=' + from : ''));
+      load(gameId);
+    });
+  }
+
+  (async () => {
+    await Site.ready;
+    await fillPicker();
+    if (gameId && !new URLSearchParams(location.search).get('game')) history.replaceState(null, '', '/info?game=' + gameId + (from ? '&from=' + from : ''));
+    load(gameId);
   })();
 })();

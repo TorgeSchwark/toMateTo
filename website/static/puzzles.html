@@ -1,0 +1,540 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<link rel="icon" href="/favicon.ico?v=2" sizes="32x32">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ToMateTo – Rätsel</title>
+<link rel="stylesheet" href="/static/common.css">
+<link rel="stylesheet" href="/static/site.css">
+<style>
+.top .sitebar{flex:1 1 320px}
+#content{display:grid;grid-template-columns:minmax(0,560px) minmax(260px,420px);gap:22px;justify-content:center;align-items:start}
+#solve{display:flex;flex-direction:column;gap:8px;min-width:0}
+#bar{display:flex;align-items:center;gap:8px;flex-wrap:nowrap}
+#bar h2{margin:0;font-size:1.25rem;white-space:nowrap}
+#who{color:var(--muted);font-size:.95rem;flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#bar .icon-btn{flex:0 0 auto;background:var(--panel);color:var(--paper);border:1px solid var(--line);border-radius:8px;
+  padding:7px 11px;font:inherit;font-size:1rem;cursor:pointer}
+#boardBox{display:flex;justify-content:center}
+#boardBox .board-box{margin:0}
+#feedback{display:flex;align-items:center;gap:10px;flex-wrap:wrap;border-radius:10px;padding:10px 14px;background:var(--panel);
+  font-size:1.1rem;font-weight:600;line-height:1.25;min-height:48px}
+#feedback[hidden]{display:none}
+#feedback.good{background:#1f7a4d;color:#fff}
+#feedback.bad{background:var(--tomato);color:#fff}
+#feedback .elo{margin-left:auto;font:700 1.35rem system-ui,sans-serif;white-space:nowrap}
+#feedback .sub{flex:1 0 100%;font-weight:400;font-size:.95rem;opacity:.95}
+#feedback .themes{flex:1 0 100%;display:flex;flex-wrap:wrap;align-items:center;gap:6px;font-weight:400;font-size:.9rem}
+#feedback .themes:empty{display:none}
+#feedback .themes .label{opacity:.85}
+#feedback .themes .chip{padding:2px 11px;border-radius:999px;background:rgba(255,255,255,.2);font-weight:700;letter-spacing:.01em}
+#typesPanel h2{margin:0 0 8px}
+#types{display:flex;flex-direction:column;gap:6px;margin:0;padding:0;list-style:none}
+#types li{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+#types .badge{font-size:.75rem;border:1px solid var(--line);border-radius:999px;padding:1px 8px;color:var(--muted)}
+#below{display:flex;flex-direction:column;gap:10px}
+#solve .hint{margin:4px 0 0}
+#hintText{color:var(--gold);min-height:0;margin:0;font-size:1rem}
+#hintText:empty{display:none}
+#solnav{display:flex;align-items:center;gap:8px}
+#solnav .btn{flex:0 0 auto;padding:10px 16px}
+#solText{flex:1 1 auto;text-align:center;font-size:.98rem}
+#buttons{display:grid;grid-auto-flow:column;grid-auto-columns:minmax(0,1fr);gap:8px}
+#buttons .btn{padding:12px 6px;text-align:center;justify-content:center;white-space:normal;line-height:1.15}
+#setup{display:flex;flex-direction:column;gap:12px}
+#setup h2,#setup h3{margin:0}
+.field{display:flex;flex-direction:column;gap:4px}
+select{padding:8px 10px;border-radius:8px;max-width:100%}
+.top-list{list-style:none;margin:0;padding:0;display:grid;gap:4px;font-size:.95rem}
+.top-list li{display:flex;justify-content:space-between;gap:10px}
+#closeSetup{display:none}
+.meta{display:flex;flex-wrap:wrap;gap:4px 12px;color:var(--muted);font-size:.9rem}
+.meta b{color:var(--paper)}
+/* Handy und Vollbild: alles auf einem Bildschirm, ohne Scrollen */
+@media (max-width:900px){
+  body.puz{overflow:hidden}
+  body.puz .wrap{height:100dvh;display:flex;flex-direction:column;padding-bottom:6px}
+  #content{display:flex;flex:1 1 auto;min-height:0;gap:8px;overflow-y:auto;overscroll-behavior:contain}   /* ist der Inhalt hoeher als das Handy, wird hier gescrollt */
+  #solve{flex:1 1 auto;min-height:0;width:100%;max-width:560px;margin:0 auto}
+  #setup{display:none;position:fixed;inset:0;z-index:60;overflow:auto;background:var(--bg,#37261a);padding:16px}
+  body.setup-open #setup{display:flex}
+  #closeSetup{display:inline-flex}
+  .legal-links{display:none}
+}
+html.fs .wrap > header.top, html.fs .legal-links, html.fs .site-notice{display:none}
+/* Vollbild: nur Brett, Tipp, Loesung und die aktuelle Elo (gruen/rot bei Gewinn/Verlust) */
+#fsElo{display:none;font:700 1.1rem system-ui,sans-serif;white-space:nowrap;flex:1 1 auto;text-align:center}
+#fsElo .up{color:#4ade80;margin-left:8px}#fsElo .down{color:#ff6b5e;margin-left:8px}
+html.fs #fsElo{display:block}
+html.fs #bar h2{font-size:1.05rem}
+html.fs #bar #who{font-size:.85rem}
+html.fs #reportBtn,html.fs #feedback,html.fs #legend,html.fs #pieceInfo,html.fs #infoBoxMain,html.fs #typesPanel,html.fs #explore{display:none !important}
+</style>
+</head>
+<body class="puz">
+<div class="wrap">
+  <header class="top"><div class="sitebar" id="siteBar"></div></header>
+  <div class="error" id="error" role="alert"></div>
+
+  <section class="panel" id="needLogin" hidden>
+    <h2>Rätsel</h2>
+    <p>Für Rätsel brauchst du einen Namen – als Gast oder mit Konto. Gäste können üben, bekommen aber keine Rätsel-Elo.</p>
+    <a class="btn primary" id="loginLink" href="/account">Als Gast spielen oder anmelden</a>
+  </section>
+
+  <div id="content" hidden>
+    <!-- alles zum Loesen an einem Ort: Brett oben, darunter Rueckmeldung und Knoepfe -->
+    <section id="solve" aria-label="Rätsel lösen">
+      <div id="bar">
+        <h2 id="title">Rätsel</h2>
+        <span id="who"></span>
+        <span id="fsElo" aria-live="polite"></span>
+        <button type="button" class="icon-btn" id="settingsBtn" aria-label="Spiel und Schwierigkeit" title="Spiel und Schwierigkeit">⚙</button>
+        <button type="button" class="icon-btn" id="fsBtn" aria-label="Vollbild" title="Vollbild">⛶</button>
+      </div>
+      <div id="boardBox">
+        <div class="board-box">
+          <div class="board" id="board" role="grid" aria-label="Spielbrett"></div>
+          <div id="chooser" role="dialog" aria-label="Zug wählen" hidden>
+            <div class="box"><div id="chooserTitle"></div><div class="choices" id="choices"></div></div>
+          </div>
+        </div>
+      </div>
+      <div id="infoBoxMain" class="mob-only"></div>
+      <div id="below">
+        <div id="feedback" aria-live="polite"><span id="fbText"></span><span class="elo" id="fbElo"></span><span class="sub" id="fbSub"></span><span class="themes" id="fbThemes"></span></div>
+        <p id="hintText" aria-live="polite"></p>
+        <div id="solnav" hidden>
+          <button type="button" class="btn" id="solPrev" aria-label="Ein Zug zurück">◀</button>
+          <span id="solText"></span>
+          <button type="button" class="btn" id="solNext" aria-label="Ein Zug vor">▶</button>
+        </div>
+        <div id="buttons">
+          <button type="button" class="btn" id="hint">Tipp</button>
+          <button type="button" class="btn" id="giveUp">Lösung zeigen</button>
+          <button type="button" class="btn" id="explore" hidden>Mit Engine ausprobieren</button>
+          <button type="button" class="btn primary" id="next">Nächstes Rätsel</button>
+        </div>
+        <a class="btn small" id="reportBtn" href="/puzzle-feedback" hidden>Feedback zu diesem Rätsel</a>
+      </div>
+      <p class="hint" id="legend"><span>● Zielfeld · rot = schlagbar</span><span class="legend-ext" hidden></span></p>
+      <section class="piece-info" id="pieceInfo" aria-live="polite"></section>
+      <section class="panel desk-only" id="typesPanel">
+        <h2>Figuren</h2>
+        <ul id="types"></ul>
+      </section>
+    </section>
+
+    <!-- alles zum Einrichten an einem Ort: Spiel, Schwierigkeit, Info zum Spiel, Erklärung, Bestenliste -->
+    <section class="panel" id="setup" aria-label="Spiel und Schwierigkeit">
+      <div class="row" style="justify-content:space-between;align-items:center">
+        <h2>Spiel und Schwierigkeit</h2>
+        <button type="button" class="btn small" id="closeSetup">Fertig</button>
+      </div>
+      <label class="field">Schwierigkeit
+        <select id="level">
+          <option value="">Passend zu deiner Elo</option>
+          <option value="all">Alle (gemischt)</option>
+          <option value="easy">Leicht</option>
+          <option value="medium">Mittel</option>
+          <option value="hard">Schwer</option>
+          <option value="expert">Experte</option>
+        </select>
+      </label>
+      <label class="field">Spiel
+        <select id="game"></select>
+      </label>
+      <div id="infoBox"></div>
+      <div class="meta" id="meta"></div>
+      <p class="hint">Finde den Zug, der zum Matt führt oder echtes Material gewinnt (Gabel, Spieß, Fesselung …). Manchmal gibt es mehrere gute Züge – dann zählt jeder davon. Ein Tipp zeigt erst die Figur, dann das Zielfeld; mit Tipp gelöst gibt keine Elo. Wer scheitert, verliert Elo, das Rätsel wird schwerer eingestuft.</p>
+      <h3>Beste Rätsellöser</h3>
+      <ol class="top-list scroll-list short" id="top"></ol>
+    </section>
+  </div>
+</div>
+
+<script src="/static/config.js"></script>
+<script src="/static/lang-en.js"></script>
+<script src="/static/i18n.js"></script>
+<script src="/static/pieces.js"></script>
+<script src="/static/pieceinfo.js"></script>
+<script src="/static/board.js"></script>
+<script src="/static/site.js"></script>
+<script src="/static/levy.js"></script>
+<script>
+'use strict';
+const $ = id => document.getElementById(id);
+const node = Site.node;
+let puzzle = null, busy = false, shownInfo = null;
+let solIndex = 0, solCache = new Map(), armedGiveUp = null;
+let lab = null, wrong = null;   // Ausprobieren nach dem Lösen; der eigene falsche Zug (für "Warum falsch?")
+
+const board = VariantBoard({
+  board:$('board'), chooser:$('chooser'), chooserTitle:$('chooserTitle'), choices:$('choices'), info:$('pieceInfo'),
+  onMove: move => play(move.slice(0, 4)),
+  onSelect: () => {}
+});
+
+const squareName = i => String.fromCharCode(97 + i % puzzle.definition.width) + (Math.floor(i / puzzle.definition.width) + 1);
+const sign = n => (n >= 0 ? '+' : '\u2212') + Math.abs(n);
+
+/* ---- Brettgroesse: so gross wie moeglich, damit Brett, Rueckmeldung und Knoepfe ohne Scrollen auf den Bildschirm passen */
+function fit(){
+  if (!puzzle) return;
+  const def = puzzle.definition;
+  const box = $('boardBox');
+  const mobile = window.matchMedia('(max-width:900px)').matches;
+  const width = $('solve').clientWidth;
+  let cell = Math.min(72, Math.floor(width / def.width));
+  if (mobile){
+    const top = box.getBoundingClientRect().top;
+    const room = window.innerHeight - top - $('below').offsetHeight - 14;
+    cell = Math.min(cell, Math.floor(room / def.height));
+  }
+  $('board').style.setProperty('--cell', Math.max(20, cell) + 'px');
+}
+window.addEventListener('resize', () => requestAnimationFrame(fit));
+window.addEventListener('orientationchange', () => setTimeout(fit, 200));
+
+/* ---- Vollbild */
+function setFullscreen(on){
+  document.documentElement.classList.toggle('fs', on);
+  $('fsBtn').textContent = on ? '\u2715' : '\u26F6';
+  $('fsBtn').title = $('fsBtn').ariaLabel = on ? t('Vollbild beenden') : t('Vollbild');
+  try{ localStorage.setItem('tomateto.puzzlefs', on ? '1' : '0'); }catch(e){}
+  if (on && document.documentElement.requestFullscreen) document.documentElement.requestFullscreen().catch(() => {});
+  if (!on && document.fullscreenElement && document.exitFullscreen) document.exitFullscreen().catch(() => {});
+  setTimeout(fit, 50);
+}
+$('fsBtn').addEventListener('click', () => setFullscreen(!document.documentElement.classList.contains('fs')));
+document.addEventListener('fullscreenchange', () => {
+  if (!document.fullscreenElement && document.documentElement.classList.contains('fs') && window.matchMedia('(min-width:901px)').matches)
+    setFullscreen(false);
+});
+$('settingsBtn').addEventListener('click', () => { document.body.classList.add('setup-open'); });
+$('closeSetup').addEventListener('click', () => { document.body.classList.remove('setup-open'); setTimeout(fit, 50); });
+
+/* ---- Motive der Rätsel (vom Rätsel-Erzeuger erkannt; bei Matt-Rätseln auch die Mattbilder) */
+const THEMES = { fork:() => t('Gabel'), skewer:() => t('Spieß'), pin:() => t('Fesselung'),
+                 discovered:() => t('Abzugsangriff'), double_check:() => t('Doppelschach'), sacrifice:() => t('Opfer'),
+                 promotion:() => t('Bauernumwandlung'), smothered:() => t('Erstickungsmatt'), back_rank:() => t('Grundreihenmatt'),
+                 check:() => t('Mit Schach'), quiet:() => t('Stiller Zug') };
+
+// Namen der erkannten Motive; "Stiller Zug"/"Mit Schach" nur, wenn nichts Genaueres erkannt wurde
+function themeNames(list){
+  const keys = (list || []).filter(key => THEMES[key]);
+  const special = keys.filter(key => key !== 'quiet' && key !== 'check');
+  return (special.length ? special : keys).map(key => THEMES[key]());
+}
+
+/* ---- Rueckmeldung */
+let lastRating = null;   // aktuelle Raetsel-Elo fuer die Vollbild-Anzeige
+function feedback(text, kind, elo, sub){
+  $('feedback').className = kind || '';
+  $('feedback').hidden = !text && !elo && !sub;   // leer = ganz ausblenden
+  $('fbText').textContent = text;
+  $('fbElo').textContent = elo || '';
+  $('fbSub').textContent = sub || '';
+  $('fbSub').hidden = !sub;
+  requestAnimationFrame(fit);
+}
+
+/* ---- Figuren des Spiels: pro Figur ausklappbar, wie bei "Gegen die Engine" */
+let typesFor = null;
+function renderTypes(def, key){
+  if (typesFor === key) return;
+  typesFor = key;
+  const ul = $('types');
+  ul.textContent = '';
+  for (const p of def.pieces){
+    const li = node('li');
+    const icon = node('span', undefined, 'icon');
+    icon.innerHTML = pieceSVG(p.image, 'w');
+    li.append(icon, node('span', p.name));
+    const into = change => !change ? '' : change.to === 'any' ? t('beliebig') : def.pieces[change.to].name;
+    const badges = [[p.royal, t('König')], [p.castle_partner, t('Rochade')], [p.pawn, t('Bauer')],
+                    [p.double_step, t('Doppelschritt')], [p.en_passant, 'en passant'], [p.promotion, t('Promotion')],
+                    [p.capture_own, t('schlägt auch Eigene')],
+                    [p.transform_capture, t('beim Schlagen → {piece}', { piece:into(p.transform_capture) })],
+                    [p.transform_move, t('beim Ziehen → {piece}', { piece:into(p.transform_move) })],
+                    [p.evolve, t('entwickelt sich → {piece}', { piece:into(p.evolve) })],
+                    [p.blocks, t('sperrt Felder')], [p.wards, t('wehrt Felder ab')]];
+    for (const [on, text] of badges) if (on) li.appendChild(node('span', text, 'badge'));
+    const more = node('details');
+    more.style.flexBasis = '100%';
+    more.append(node('summary', t('Was kann diese Figur?')), PieceInfo.card(def, p));
+    li.appendChild(more);
+    li.style.flexWrap = 'wrap';
+    ul.appendChild(li);
+  }
+}
+
+function show(data){
+  lab = null;
+  if (wrong && wrong.id !== data.id) wrong = null;
+  puzzle = data;
+  solCache = new Map();
+  armedGiveUp = null;
+  $('giveUp').textContent = t('Lösung zeigen');
+  const over = data.status !== 'open';
+  const def = I18N.definition(data.definition, data.game === 'Standardschach' ? 'Standardschach' : '-');
+  renderTypes(def, data.game + '|' + I18N.lang);
+  board.show(def, data.state, { last:data.last, mine: over ? null : data.color });
+  board.setFlipped(data.color === 'b');
+  board.setHints([]);
+  if (data.variant_id !== shownInfo){ shownInfo = data.variant_id; Site.infoButton($('infoBox'), data.variant_id, 'puzzles'); Site.infoButton($('infoBoxMain'), data.variant_id, 'puzzles'); }
+  if (data.player && data.player.rating !== undefined) lastRating = data.player.rating;
+  const fsElo = $('fsElo');
+  fsElo.textContent = '';
+  if (lastRating !== null) fsElo.append(node('b', 'Elo ' + lastRating));
+  if (over && data.delta) fsElo.append(node('span', sign(data.delta), data.delta > 0 ? 'up' : 'down'));
+  const material = data.kind === 'material';
+  $('title').textContent = material ? t('Gewinne Material') : t('Matt in {n}', { n:data.mate_in });
+  $('who').textContent = t('Du spielst') + ' ' + (data.color === 'w' ? t('Weiß') : t('Schwarz')) + ' \u00b7 ' + t(data.level_name);
+  const meta = $('meta');
+  meta.textContent = '';
+  const add = (label, value) => { const s = node('span', label + ' '); s.appendChild(node('b', value)); meta.appendChild(s); };
+  add(t('Spiel:'), I18N.gameName(data.game));
+  add(t('Schwierigkeit:'), t(data.level_name));
+  if (over){
+    add(t('Rätsel-Elo:'), String(data.rating));
+    if (data.player) add(t('Deine Rätsel-Elo:'), String(data.player.rating));
+    // Motive erst nach dem Lösen - vorher wären sie ein Tipp
+    const themes = themeNames(data.themes);
+    if (themes.length) add(t('Motiv:'), themes.join(', '));
+  }
+  $('reportBtn').href = '/puzzle-feedback?puzzle=' + data.id;
+  $('reportBtn').hidden = false;
+  $('hint').disabled = over || data.hints >= 2;
+  $('giveUp').hidden = over;
+  $('hint').hidden = over;
+  $('next').hidden = !over;
+  $('explore').hidden = !over;
+  labelExplore();
+  $('solnav').hidden = !over;
+  if (!over){
+    $('hintText').textContent = '';
+    if (data.step) feedback('\u2713 ' + t('Richtig!'), 'good', '', t('Weiter – finde den nächsten Zug.'));
+    // Handy: Aufgabe und Farbe stehen schon ueber dem Brett - hier nicht noch einmal
+    else if (matchMedia('(max-width: 900px)').matches) feedback('', '');
+    else feedback(material ? t('Du bist am Zug – finde den Zug, der Material gewinnt.')
+                           : t('Du bist am Zug – finde das Matt in {n}.', { n:data.mate_in }), '');
+  } else {
+    const rating = data.player ? ' \u00b7 ' + t('Deine Rätsel-Elo:') + ' ' + data.player.rating : '';
+    if (data.status === 'solved'){
+      feedback('\u2713 ' + t('Gelöst!'), 'good', data.delta ? sign(data.delta) + ' Elo' : '',
+        data.delta ? rating.slice(3) : data.hints ? t('(mit Tipp: keine Elo)') : '');
+    } else {
+      feedback('\u2717 ' + t('Leider nicht.'), 'bad', data.delta ? sign(data.delta) + ' Elo' : '',
+        t('Mit ▶ siehst du die richtige Lösung Zug für Zug.'));
+    }
+    solIndex = Math.min(data.step, data.total);
+    renderSolution();
+  }
+  // Motive als Plaketten unter dem Ergebnis (erst nach dem Loesen - vorher waere es ein Tipp)
+  const chips = $('fbThemes');
+  chips.textContent = '';
+  const names = over ? themeNames(data.themes) : [];
+  if (names.length){
+    chips.appendChild(node('span', t('Motiv:'))).className = 'label';
+    names.forEach(name => chips.appendChild(node('span', name)).className = 'chip');
+  }
+  requestAnimationFrame(fit);
+}
+
+async function load(game){
+  $('error').textContent = '';
+  try{ show(await Site.request('/api/puzzles/next', { game:game || null, level:$('level').value || null })); }
+  catch(e){ $('error').textContent = e.message; }
+}
+
+async function play(move){
+  if (lab){ explore(lab.step, [...lab.line, move]); return; }
+  if (busy || !puzzle || puzzle.status !== 'open') return;
+  busy = true;
+  try{
+    const step = puzzle.step, data = await Site.request('/api/puzzles/' + puzzle.id + '/move', { move });
+    if (data.status === 'failed' && !data.correct) wrong = { id:data.id, step, move };
+    show(data);
+  }
+  catch(e){ $('error').textContent = e.message; }
+  busy = false;
+}
+
+/* ---- Ausprobieren: nach dem Lösen beliebige Züge für beide Seiten, die Engine bewertet mit */
+function labelExplore(){
+  $('explore').textContent = lab ? t('Zurück zur Lösung') : wrong ? t('Warum war das falsch?') : t('Mit Engine ausprobieren');
+}
+// Bewertung aus Sicht des Lösers (score kommt aus Sicht von Weiß)
+function solverScore(score){
+  const sign = puzzle.color === 'w' ? 1 : -1;
+  if (score.mate !== undefined){
+    const n = sign * score.mate;
+    return { value:n > 0 ? 100000 : -100000,
+             text:n > 0 ? t('du setzt matt in {n}', { n:Math.abs(n) }) : t('du wirst matt in {n}', { n:Math.abs(n) }) };
+  }
+  const v = sign * score.cp;
+  const words = v >= 300 ? t('du gewinnst klar') : v >= 100 ? t('du stehst besser') : v > -100 ? t('ausgeglichen')
+              : v > -300 ? t('du stehst schlechter') : t('du stehst klar schlechter');
+  return { value:v, text:words + ' (' + (v > 0 ? '+' : v < 0 ? '\u2212' : '\u00b1') + I18N.number(Math.abs(v) / 100) + ')' };
+}
+async function explore(step, line){
+  if (busy) return;
+  busy = true;
+  const before = lab;
+  lab = { step, line, data:null };
+  labelExplore();
+  $('solnav').hidden = false;
+  $('solPrev').disabled = $('solNext').disabled = true;
+  $('solText').textContent = t('Engine rechnet …');
+  try{
+    lab.data = await Site.request('/api/puzzles/' + puzzle.id + '/explore', { step, line });
+    renderLab();
+  }catch(e){
+    $('error').textContent = e.message;
+    lab = before;
+    if (lab && lab.data) renderLab(); else leaveLab();
+  }
+  busy = false;
+}
+function renderLab(){
+  const data = lab.data, state = data.state, going = state.status === 'ongoing';
+  board.show(puzzle.definition, state, { last:data.last, mine:going ? 'both' : null });
+  board.setHints(data.reply ? [data.reply.move[0], data.reply.move[1]] : []);
+  const mover = state.turn === puzzle.color ? t('Du') : t('Gegner');
+  const now = data.score ? solverScore(data.score) : null, best = data.best ? solverScore(data.best) : null;
+  let text, kind = '';
+  if (!going){
+    const won = state.status === 'checkmate' && state.turn !== puzzle.color;
+    text = state.status === 'checkmate' ? (won ? t('Schachmatt – du gewinnst!') : t('Schachmatt – du verlierst.'))
+                                        : t('Remis.');
+    kind = won ? 'good' : state.status === 'checkmate' ? 'bad' : '';
+  }
+  else if (now){
+    text = (lab.line.length ? t('Nach deinen Zügen:') : t('In dieser Stellung:')) + ' ' + now.text;
+    kind = now.value >= 100 ? 'good' : now.value <= -100 || (best && best.value - now.value >= 150) ? 'bad' : '';
+  }
+  else text = t('Die Engine ist gerade nicht erreichbar.');
+  const sub = lab.line.length && best ? t('Mit dem richtigen Zug wäre gewesen:') + ' ' + best.text
+                                      : t('Zieh, was du willst – für beide Seiten. Die Engine bewertet jede Stellung.');
+  feedback(text, kind, '', sub);
+  $('fbThemes').textContent = '';
+  // Text vom Brett: gleiche (übersetzte) Figurennamen wie überall sonst
+  $('solText').textContent = data.reply ? t('Bester Zug – {who}:', { who:mover }) + ' ' + board.describe(data.reply.move) : '';
+  $('solPrev').disabled = !lab.line.length;
+  $('solNext').disabled = !data.reply;
+}
+function leaveLab(){
+  lab = null; busy = false;
+  board.setHints([]);
+  const index = solIndex;
+  show(puzzle);
+  solIndex = index;
+  renderSolution();
+}
+$('explore').addEventListener('click', () => {
+  if (!puzzle || puzzle.status === 'open' || busy) return;
+  if (lab){ wrong = null; leaveLab(); return; }
+  if (wrong) explore(wrong.step, [wrong.move]);
+  else explore(Math.min(solIndex, puzzle.total), []);
+  $('bar').scrollIntoView({ block:'start', behavior:'smooth' });   // Brett und Bewertung zusammen sehen
+});
+
+/* ---- Loesung durchklicken (erst wenn das Raetsel beendet ist) */
+async function solutionAt(i){
+  if (!solCache.has(i)) solCache.set(i, await Site.request('/api/puzzles/' + puzzle.id + '/at/' + i));
+  return solCache.get(i);
+}
+async function renderSolution(){
+  const total = puzzle.total, i = solIndex;
+  $('solPrev').disabled = i <= 0;
+  $('solNext').disabled = i >= total;
+  try{
+    const at = await solutionAt(i);
+    if (i !== solIndex || lab) return;
+    board.show(puzzle.definition, at.state, { last:at.last, mine:null });
+    $('solText').textContent = i === 0 ? t('Ausgangsstellung – mit ▶ weiter')
+      : (at.solver ? t('Du') : t('Gegner')) + ': ' + at.piece + ' ' + squareName(at.move[0]) + '\u2013' + squareName(at.move[1])
+        + '  (' + i + '/' + total + ')';
+  }catch(e){ $('error').textContent = e.message; }
+}
+$('solPrev').addEventListener('click', () => {
+  if (lab){ if (lab.line.length) explore(lab.step, lab.line.slice(0, -1)); }
+  else if (solIndex > 0){ solIndex--; renderSolution(); }
+});
+$('solNext').addEventListener('click', () => {
+  if (lab){ if (lab.data && lab.data.reply) explore(lab.step, [...lab.line, lab.data.reply.move]); }
+  else if (puzzle && solIndex < puzzle.total){ solIndex++; renderSolution(); }
+});
+
+/* ---- Knoepfe */
+$('hint').addEventListener('click', async () => {
+  if (!puzzle || puzzle.status !== 'open') return;
+  try{
+    const h = await Site.request('/api/puzzles/' + puzzle.id + '/hint', {});
+    puzzle.hints = h.hints;
+    $('hintText').textContent = h.hints === 1 ? t('Zieh die Figur: {piece}', { piece:I18N.server(h.piece) })
+      : t('Zieh {piece} nach {square}', { piece:I18N.server(h.piece), square:squareName(h.to) });
+    board.setHints(h.hints >= 2 ? [h.from, h.to] : [h.from]);
+    $('hint').disabled = h.hints >= 2;
+    requestAnimationFrame(fit);
+  }catch(e){ $('error').textContent = e.message; }
+});
+// Aufgeben kostet Elo: erst beim zweiten Tippen
+$('giveUp').addEventListener('click', async () => {
+  if (!puzzle || puzzle.status !== 'open') return;
+  if (armedGiveUp !== puzzle.id){
+    armedGiveUp = puzzle.id;
+    $('giveUp').textContent = t('Wirklich? Kostet Elo');
+    setTimeout(() => { if (puzzle && armedGiveUp === puzzle.id && puzzle.status === 'open'){ armedGiveUp = null; $('giveUp').textContent = t('Lösung zeigen'); } }, 4000);
+    return;
+  }
+  try{ show(await Site.request('/api/puzzles/' + puzzle.id + '/giveup', {})); }
+  catch(e){ $('error').textContent = e.message; }
+});
+$('next').addEventListener('click', () => load($('game').value));
+$('level').addEventListener('change', () => { try{ localStorage.setItem('tomateto.puzzlelevel', $('level').value); }catch(e){} document.body.classList.remove('setup-open'); load($('game').value); });
+$('game').addEventListener('change', () => { try{ localStorage.setItem('tomateto.puzzlegame', $('game').value); }catch(e){} document.body.classList.remove('setup-open'); load($('game').value); });
+
+async function loadOverview(){
+  const data = await Site.request('/api/puzzles');
+  if (data.player && data.player.rating !== undefined) lastRating = data.player.rating;
+  const select = $('game');
+  try{ $('level').value = localStorage.getItem('tomateto.puzzlelevel') || ''; }catch(e){}
+  select.textContent = '';
+  select.appendChild(new Option(t('Alle Spiele'), ''));
+  for (const g of data.games) select.appendChild(new Option(I18N.gameName(g.name) + ' (' + g.count + ')', g.name));
+  const params = new URLSearchParams(location.search);
+  let saved = ''; try{ saved = localStorage.getItem('tomateto.puzzlegame') || ''; }catch(e){}
+  const preferred = params.get('game') || saved || '10x10 Chess';
+  select.value = [...select.options].some(o => o.value === preferred) ? preferred : '';
+  const top = $('top');
+  top.textContent = '';
+  for (const p of data.top){
+    const li = node('li');
+    const a = node('a', p.name);
+    a.href = '/profile?id=' + p.id;
+    a.style.color = 'inherit';
+    li.append(a, node('span', String(p.rating)));
+    top.appendChild(li);
+  }
+  if (!data.top.length) top.appendChild(node('li', t('Noch niemand mit genug Rätseln.')));
+  return data;
+}
+
+(async function start(){
+  await Site.ready;
+  if (!Site.user){ $('loginLink').href = Site.loginUrl(); $('needLogin').hidden = false; return; }
+  $('content').hidden = false;
+  // Die Raetsel starten nie im Vollbild (die Menueleiste fehlt dort und das verwirrt); der Knopf bleibt.
+  try{ localStorage.setItem('tomateto.puzzlefs', '0'); }catch(e){}
+  try{
+    const data = await loadOverview();
+    if (!data.games.length){ feedback(t('Noch keine Rätsel vorhanden.')); $('hint').disabled = $('giveUp').disabled = $('next').hidden = true; return; }
+    await load($('game').value);
+  }catch(e){ $('error').textContent = e.message; }
+})();
+</script>
+</body>
+</html>

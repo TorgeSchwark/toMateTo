@@ -9,11 +9,29 @@
 <link rel="stylesheet" href="/static/site.css">
 <style>
 .top .sitebar{flex:1 1 320px}
-.layout{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,420px),1fr));gap:18px;align-items:start}
-.stack{display:flex;flex-direction:column;gap:18px;min-width:0}
+.page-head{margin:0 0 14px}
+.page-title{font-size:1.9rem;margin:0 0 6px;letter-spacing:-.01em}
+.lead{margin:0;color:var(--muted);font-size:1.02rem;line-height:1.5}
+/* Hauptbereich gross, Anfragen und Partien schmal daneben */
+.layout{display:grid;grid-template-columns:minmax(0,1fr) minmax(250px,320px);gap:18px;align-items:start}
+@media (max-width:880px){.layout{grid-template-columns:1fr}}
+.side-stack{display:flex;flex-direction:column;gap:12px;min-width:0}
+.side-stack .panel{padding:12px 14px}
+.side-stack h2{font-size:.98rem;margin:0 0 8px;color:var(--muted);font-weight:700}
+.side-stack ul.list li{padding:7px 10px;font-size:.92rem}
+.side-stack ul.list .text{flex-basis:140px}
+.main-panel{padding:20px 22px}
+.modes{display:flex;flex-wrap:wrap;gap:8px;margin:0 0 6px}
+.modes label{display:inline-flex;align-items:center;gap:7px;border:1px solid var(--line);border-radius:999px;padding:6px 12px;cursor:pointer;font-size:.92rem}
+.modes label:has(input:checked){border-color:var(--gold);background:rgba(227,154,88,.14)}
+.finder{display:flex;gap:10px;align-items:center;margin:14px 0 8px}
+.finder input{flex:1;min-width:0}
+.star{color:var(--gold);margin-right:4px}
+.links{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:4px 0 0}
+.links .info-button{margin:0}
 ul.list{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:8px}
 ul.list li{display:flex;flex-wrap:wrap;gap:8px 12px;align-items:center;justify-content:space-between;border:1px solid var(--line);border-radius:8px;padding:9px 12px}
-ul.list li.attention{border-color:var(--gold);background:rgba(245,208,66,.12)}
+ul.list li.attention{border-color:var(--gold);background:rgba(227,154,88,.12)}
 ul.list .text{min-width:0;flex:1 1 200px}
 ul.list .sub{color:var(--muted);font-size:.87rem}
 .dot{display:inline-block;width:9px;height:9px;border-radius:50%;background:#5b655a;margin-right:7px}
@@ -25,7 +43,28 @@ ul.list .sub{color:var(--muted);font-size:.87rem}
 .notice{background:rgba(62,207,142,.18);border:1px solid #3ecf8e;border-radius:8px;padding:10px 14px;margin-bottom:14px}
 .notice:empty{display:none}
 .notice a{color:var(--paper);font-weight:700}
-.waiting{border:1px solid var(--gold);border-radius:8px;padding:9px 12px;background:rgba(245,208,66,.12)}
+.waiting{border:1px solid var(--gold);border-radius:8px;padding:9px 12px;background:rgba(227,154,88,.12)}
+.tabs{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:14px}
+.tabs button{position:relative}
+.tabs button[aria-selected=true]{background:var(--gold);color:#16130f;border-color:var(--gold)}
+.tabs .count{position:static;margin-left:6px}
+.slow-tag{font-size:.78rem;border:1px solid var(--line);border-radius:6px;padding:1px 6px;margin-left:6px;color:var(--muted)}
+.check{display:flex;gap:8px;align-items:flex-start;margin:0 0 12px}
+.check input{margin-top:4px}
+.seek-box{border:1px solid var(--line);border-radius:10px;padding:14px;margin:12px 0}
+.seek-box .big{font-size:1.15rem;font-weight:700}
+.chat{display:grid;grid-template-columns:minmax(150px,220px) 1fr;gap:12px;min-height:320px}
+@media (max-width:640px){.chat{grid-template-columns:1fr}}
+.chat .people{display:flex;flex-direction:column;gap:6px;max-height:420px;overflow:auto}
+.chat .people button{text-align:left;justify-content:space-between;display:flex;gap:8px}
+.chat .thread{display:flex;flex-direction:column;border:1px solid var(--line);border-radius:10px;min-height:300px;min-width:0}
+.chat .log{flex:1;overflow:auto;max-height:380px;padding:10px;display:flex;flex-direction:column;gap:6px}
+.chat .msg{max-width:85%;padding:6px 10px;border-radius:10px;background:rgba(255,255,255,.07);white-space:pre-wrap;overflow-wrap:anywhere}
+.chat .msg.mine{align-self:flex-end;background:rgba(62,207,142,.2)}
+.chat .msg time{display:block;font-size:.72rem;color:var(--muted)}
+.chat form{display:flex;gap:8px;padding:8px;border-top:1px solid var(--line)}
+.chat form input{flex:1;min-width:0}
+h3.sub-title{margin:14px 0 6px;font-size:1rem;color:var(--muted)}
 </style>
 </head>
 <body>
@@ -36,54 +75,86 @@ ul.list .sub{color:var(--muted);font-size:.87rem}
 
   <section class="panel" id="needLogin" hidden>
     <h2>Gegen andere spielen</h2>
-    <p>Dafür brauchst du einen Namen – als Gast oder mit Konto.</p>
+    <p class="desk-only">Dafür brauchst du einen Namen – als Gast oder mit Konto.</p>
     <a class="btn primary" id="loginLink" href="/account">Als Gast spielen oder anmelden</a>
   </section>
 
   <div id="content" hidden>
+    <div class="page-head">
+      <h2 class="page-title">Gegen Spieler</h2>
+      <p class="lead">Lade jemanden zu einer Partie ein oder lass dir einen Gegner suchen. Freunde und Nachrichten findest du unter <a href="/friends">Freunde &amp; Chats</a>.</p>
+    </div>
     <div class="notice" id="notice" role="status"></div>
     <div class="error" id="error" role="alert"></div>
     <div class="layout">
-      <div class="stack">
-        <section class="panel">
+      <section class="panel main-panel">
+        <div class="tabs" role="tablist">
+          <button type="button" class="btn" role="tab" id="tabFriend" data-tab="friend">Spieler einladen</button>
+          <button type="button" class="btn" role="tab" id="tabSeek" data-tab="seek">Gegner suchen</button>
+        </div>
+
+        <div id="paneFriend">
+          <div class="invite-options">
+            <label class="field">Spiel <select id="game"></select></label>
+            <label class="field">Deine Farbe
+              <select id="color">
+                <option value="r">Zufall</option>
+                <option value="w">Weiß</option>
+                <option value="b">Schwarz</option>
+              </select>
+            </label>
+          </div>
+          <div class="modes">
+            <label><input type="checkbox" id="friendly"> Freundschaftsspiel (ohne Elo)</label>
+            <label><input type="checkbox" id="chess960"> 960</label>
+            <label><input type="checkbox" id="blind"> Blind</label>
+            <label><input type="checkbox" id="slow"> Fernschach</label>
+          </div>
+          <p class="hint" id="modeHint"></p>
+          <div class="links desk-only">
+            <a class="btn small" id="preview" href="/play">Spielregeln ansehen</a>
+            <span id="infoBoxFriend"></span>
+          </div>
+          <p class="waiting" id="waiting" role="status" hidden></p>
+          <div class="finder">
+            <input type="search" id="search" maxlength="20" placeholder="Spieler suchen …" aria-label="Spieler suchen">
+          </div>
+          <div class="scroll-x scroll-list tall"><table>
+            <thead><tr><th>Spieler</th><th>Elo</th><th>S / N / R</th><th></th></tr></thead>
+            <tbody id="players"></tbody>
+          </table></div>
+          <p class="hint desk-only">★ Freund · ● grün: gerade online. Elo startet bei 1000; Partien mit Gästen und Freundschaftsspiele zählen nicht.</p>
+        </div>
+
+        <div id="paneSeek" hidden>
+          <p>Wir suchen jemanden, der gerade dasselbe Spiel spielen will – möglichst mit ähnlicher Elo. Findet sich in 10 Sekunden niemand, kannst du gegen die Engine ungefähr deiner Stärke spielen.</p>
+          <div class="invite-options">
+            <label class="field">Spiel <select id="seekGame"></select></label>
+          </div>
+          <div class="row">
+            <button type="button" class="btn primary" id="seekStart">Gegner suchen</button>
+            <button type="button" class="btn" id="seekStop" hidden>Suche abbrechen</button>
+          </div>
+          <div class="seek-box" id="seekBox" hidden role="status" aria-live="polite"></div>
+          <div class="links desk-only" id="infoBoxSeek"></div>
+        </div>
+      </section>
+
+      <aside class="side-stack">
+        <section class="panel" id="incomingPanel" hidden>
           <h2>Anfragen an dich</h2>
           <ul class="list scroll-list short" id="incoming"></ul>
         </section>
         <section class="panel">
-          <h2>Deine laufenden Partien</h2>
+          <h2>Laufende Partien</h2>
           <ul class="list scroll-list short" id="active"></ul>
         </section>
-        <section class="panel">
-          <h2>Deine offene Anfrage</h2>
-          <ul class="list" id="outgoing"></ul>
+        <section class="panel" id="outgoingPanel" hidden>
+          <h2>Deine offenen Anfragen</h2>
+          <ul class="list scroll-list short" id="outgoing"></ul>
         </section>
-        <section class="panel">
-          <h2>Zuletzt beendet</h2>
-          <ul class="list scroll-list short" id="ended"></ul>
-        </section>
-      </div>
-
-      <section class="panel">
-        <h2>Jemanden einladen</h2>
-        <div class="invite-options">
-          <label class="field">Spieltyp <select id="game"></select></label>
-          <label class="field">Deine Farbe
-            <select id="color">
-              <option value="r">Zufall</option>
-              <option value="w">Weiß</option>
-              <option value="b">Schwarz</option>
-            </select>
-          </label>
-          <label class="field">Spieler suchen <input type="text" id="search" maxlength="20" placeholder="Name"></label>
-        </div>
-        <p class="hint"><a id="preview" href="/play" style="color:inherit">Spielregeln ansehen und ausprobieren</a></p>
-        <p class="waiting" id="waiting" role="status" hidden></p>
-        <div class="scroll-x scroll-list tall"><table>
-          <thead><tr><th>Spieler (nach Elo)</th><th>Elo</th><th>S / N / R</th><th></th></tr></thead>
-          <tbody id="players"></tbody>
-        </table></div>
-        <p class="hint">● grün: gerade auf der Seite. Elo startet bei 1000; gewertet werden alle Partien gegeneinander – nur nicht die mit Gästen.</p>
-      </section>
+        <a class="btn small" href="/friends">Freunde &amp; Chats <span class="count" id="friendCount" hidden></span></a>
+      </aside>
     </div>
   </div>
 </div>
@@ -100,7 +171,8 @@ const node = Site.node;
 const COLOR = { w:t('Weiß'), b:t('Schwarz'), r:t('zufällige Farbe') };
 
 let players = [];
-let openInvite = null;     // meine offene Anfrage - es gibt immer hoechstens eine
+let friendData = { friends:[], incoming:[], outgoing:[] };
+let openInvite = null;     // meine offene Live-Anfrage - davon gibt es immer hoechstens eine
 let knownMatches = null;   // um eine angenommene Einladung zu melden
 let lastOverview = '';
 const invited = new Set(); // Mitspieler, die ich in dieser Sitzung eingeladen habe
@@ -115,6 +187,7 @@ function button(text, className, action){
     catch(e){ $('error').textContent = e.message; }
     b.disabled = false;
     loadOverview(true);
+    loadFriends();
   });
   return b;
 }
@@ -142,6 +215,16 @@ function link(href, text, className){
   return a;
 }
 
+function slowTag(){ return node('span', t('Fernschach'), 'slow-tag'); }
+// kleine Kennzeichen hinter dem Titel: Fernschach, 960, Blind, Freundschaftsspiel
+function tags(li, x){
+  const title = li.querySelector('.text div');
+  if (x.slow) title.appendChild(slowTag());
+  if (x.chess960) title.appendChild(node('span', '960', 'slow-tag'));
+  if (x.blind) title.appendChild(node('span', t('Blind'), 'slow-tag'));
+  if (x.friendly) title.appendChild(node('span', t('ohne Elo'), 'slow-tag'));
+}
+
 function renderOverview(data){
   fillList('incoming', data.incoming, t('Keine Anfragen.'), i => {
     const yours = i.from_color === 'r' ? t('zufällige Farben') : t('du bekommst {color}', { color:COLOR[i.from_color === 'w' ? 'b' : 'w'] });
@@ -155,45 +238,40 @@ function renderOverview(data){
     if (i.variant_id) actions.push(link('/variants?id=' + i.variant_id, t('Regeln')));
     const li = entry(t('{name} ({rating}) lädt dich ein: {game}', { name:i.name, rating:i.rating, game:I18N.gameName(i.game) }),
                      yours, ...actions);
+    tags(li, i);
     li.classList.add('attention');
     return li;
   });
 
-  const waiting = data.outgoing[0] || null;
+  const waiting = data.outgoing.find(i => !i.slow) || null;
   if ((waiting && waiting.id) !== (openInvite && openInvite.id)){
     openInvite = waiting;
     renderPlayers();   // Einladen-Knoepfe sperren oder freigeben
   }
   $('waiting').hidden = !waiting;
-  $('waiting').textContent = waiting ? t('Deine Anfrage an {name} ({game}) ist noch offen. Du kannst immer nur eine gleichzeitig schicken – zieh sie unter „Deine offene Anfrage“ zurück, um jemand anderen einzuladen.',
+  $('waiting').textContent = waiting ? t('Deine Anfrage an {name} ({game}) ist noch offen. Live-Anfragen kannst du nur eine gleichzeitig schicken – zieh sie rechts unter „Deine offenen Anfragen“ zurück, um jemand anderen einzuladen. Fernschach-Anfragen gehen mehrere.',
     { name:waiting.name, game:I18N.gameName(waiting.game) }) : '';
 
-  fillList('outgoing', data.outgoing, t('Keine offene Anfrage.'), i =>
-    entry(t('An {name} ({rating}): {game}', { name:i.name, rating:i.rating, game:I18N.gameName(i.game) }),
+  fillList('outgoing', data.outgoing, t('Keine offene Anfrage.'), i => {
+    const li = entry(t('An {name} ({rating}): {game}', { name:i.name, rating:i.rating, game:I18N.gameName(i.game) }),
           t('wartet auf Antwort') + ' · ' + COLOR[i.from_color],
-          button(t('Zurückziehen'), '', () => Site.request('/api/invites/' + i.id + '/cancel', {}))));
+          button(t('Zurückziehen'), '', () => Site.request('/api/invites/' + i.id + '/cancel', {})));
+    tags(li, i);
+    return li;
+  });
 
   fillList('active', data.active, t('Keine laufenden Partien.'), m => {
     const li = entry(t('{game} gegen {opponent}', { game:I18N.gameName(m.game), opponent:m.opponent }) + ' (' + m.opponent_rating + ')',
                      t('du spielst {color}', { color:COLOR[m.color] }) + ' · ' +
                        (m.my_turn ? t('DU BIST DRAN') : t('wartet auf {name}', { name:m.opponent })),
                      link('/match?id=' + m.id, t('Öffnen'), m.my_turn ? 'primary' : ''));
+    tags(li, m);
     if (m.my_turn) li.classList.add('attention');
     return li;
   });
 
-  fillList('ended', data.ended, t('Noch keine beendeten Partien.'), m => {
-    let result = t('Abgebrochen (nicht gewertet)'), kind = '';
-    if (m.status === 'finished'){
-      kind = !m.winner ? 'draw' : m.winner === m.color ? 'win' : 'loss';
-      result = { win:t('Gewonnen'), loss:t('Verloren'), draw:t('Remis') }[kind] + ' · ' + Site.reason(m.reason) +
-               ' · Elo ' + (m.delta >= 0 ? '+' : '') + m.delta;
-    }
-    const li = entry(t('{game} gegen {opponent}', { game:I18N.gameName(m.game), opponent:m.opponent }), result,
-                     link('/match?id=' + m.id, t('Ansehen')));
-    if (kind) li.querySelector('.sub').classList.add(kind);
-    return li;
-  });
+  $('incomingPanel').hidden = !data.incoming.length;
+  $('outgoingPanel').hidden = !data.outgoing.length;
 }
 
 // Hat jemand eine meiner Einladungen angenommen, waehrend ich hier bin?
@@ -214,7 +292,7 @@ function announce(data){
 async function loadOverview(force){
   try{
     const data = await Site.request('/api/overview');
-    const text = JSON.stringify([data.incoming, data.outgoing, data.active, data.ended]);
+    const text = JSON.stringify([data.incoming, data.outgoing, data.active]);
     if (force || text !== lastOverview){     // sonst bleiben die Knoepfe stehen
       announce(data);
       renderOverview(data);
@@ -226,30 +304,81 @@ async function loadOverview(force){
   }
 }
 
+/* ---------------- Spieler und Freunde ---------------- */
+const friendIds = () => new Set(friendData.friends.map(f => f.id));
+const askedIds = () => new Set(friendData.outgoing.map(f => f.id).concat(friendData.incoming.map(f => f.id)));
+
+function inviteButton(p){
+  const invite = button(t('Einladen'), 'primary', async () => {
+    await Site.request('/api/invites', { to:p.id, variant_id:+$('game').value, color:$('color').value,
+      slow:$('slow').checked, friendly:$('friendly').checked, chess960:$('chess960').checked, blind:$('blind').checked });
+    invited.add(p.name);
+    $('notice').textContent = t('Einladung an {name} gesendet ({game}).',
+      { name:p.name, game:$('game').selectedOptions[0].textContent });
+  });
+  if (openInvite && !$('slow').checked){
+    invite.disabled = true;
+    invite.title = t('Du hast schon eine offene Anfrage.');
+  }
+  return invite;
+}
+
+// Was die gewaehlten Arten bedeuten - in einem Satz unter den Schaltern
+function renderModes(){
+  const parts = [];
+  if ($('friendly').checked) parts.push(t('ohne Elo'));
+  if ($('chess960').checked) parts.push(t('gemischte Grundaufstellung, ohne Rochade'));
+  if ($('blind').checked) parts.push(t('beide sehen nur, was ihre eigenen Figuren erreichen'));
+  if ($('slow').checked) parts.push(t('keine Zeitgrenze – ihr zieht, wann ihr wollt'));
+  $('modeHint').textContent = parts.join(' · ');
+  $('modeHint').hidden = !parts.length;
+}
+
+function nameCell(p, friend){
+  const name = node('td');
+  const dot = node('span', undefined, 'dot' + (p.online ? ' online' : ''));
+  dot.title = p.online ? t('gerade online') : t('nicht online');
+  const profile = node('a', p.name + (p.guest ? ' (' + t('Gast') + ')' : ''));
+  profile.href = '/profile?id=' + p.id;
+  profile.style.color = 'inherit';
+  if (friend){
+    const star = node('span', '★', 'star');
+    star.title = t('Freund');
+    name.append(star);
+  }
+  name.append(dot, profile);
+  return name;
+}
+
+function renderFriends(){
+  const requests = friendData.incoming.length;
+  $('friendCount').hidden = !requests;
+  $('friendCount').textContent = requests;
+  renderPlayers();
+}
+
 function renderPlayers(){
   const body = $('players');
   const wanted = $('search').value.trim().toLowerCase();
   body.textContent = '';
-  const shown = players.filter(p => p.name.toLowerCase().includes(wanted));
+  const friends = friendIds(), asked = askedIds();
+  // Freunde zuerst (die online sind ganz oben), dann alle anderen nach Elo
+  const shown = players.filter(p => p.name.toLowerCase().includes(wanted))
+    .map((p, i) => ({ p, i, f: friends.has(p.id) }))
+    .sort((a, b) => (b.f - a.f) || (b.f && a.f ? (b.p.online - a.p.online) : 0) || a.i - b.i)
+    .map(x => x.p);
   for (const p of shown){
     const tr = node('tr');
-    const name = node('td');
-    const dot = node('span', undefined, 'dot' + (p.online ? ' online' : ''));
-    dot.title = p.online ? t('gerade online') : t('nicht online');
-    name.append(dot, node('span', p.name + (p.guest ? ' (' + t('Gast') + ')' : '')));
-    const invite = button(t('Einladen'), 'primary', async () => {
-      await Site.request('/api/invites', { to:p.id, variant_id:+$('game').value, color:$('color').value });
-      invited.add(p.name);
-      $('notice').textContent = t('Einladung an {name} gesendet ({game}).',
-        { name:p.name, game:$('game').selectedOptions[0].textContent });
-    });
-    if (openInvite){
-      invite.disabled = true;
-      invite.title = t('Du hast schon eine offene Anfrage.');
-    }
     const cell = node('td');
-    cell.appendChild(invite);
-    tr.append(name, node('td', p.guest ? '–' : p.rating), node('td', p.guest ? '–' : p.wins + ' / ' + p.losses + ' / ' + p.draws), cell);
+    cell.appendChild(inviteButton(p));
+    if (!friends.has(p.id) && !asked.has(p.id) && !p.guest && !(Site.user && Site.user.guest)){
+      cell.append(' ', button(t('+ Freund'), '', async () => {
+        await Site.request('/api/friends', { to:p.id });
+        $('notice').textContent = t('Freundschaftsanfrage an {name} gesendet.', { name:p.name });
+      }));
+    }
+    tr.append(nameCell(p, friends.has(p.id)), node('td', p.guest ? '–' : p.rating),
+              node('td', p.guest ? '–' : p.wins + ' / ' + p.losses + ' / ' + p.draws), cell);
     body.appendChild(tr);
   }
   if (!shown.length){
@@ -270,26 +399,132 @@ async function loadPlayers(){
   }catch(e){}
 }
 
-async function loadGames(){
-  const data = await Site.request('/api/variants');
-  const select = $('game');
-  for (const v of data.variants){
-    const option = node('option', v.builtin ? I18N.gameName(v.name)
-      : v.name + ' (' + v.width + '×' + v.height + (v.original ? ', Original' : v.owner ? ', ' + t('von {owner}', { owner:v.owner }) : '') + ')');
-    option.value = v.id;
-    if (v.name === '10x10 Chess') select.prepend(option);   // das 10x10 zuerst
-    else select.appendChild(option);
-  }
-  const wanted = new URLSearchParams(location.search).get('game');
-  const standard = data.variants.find(v => v.builtin);
-  const tenByTen = data.variants.find(v => v.name === '10x10 Chess');
-  select.value = data.variants.some(v => String(v.id) === wanted) ? wanted : (tenByTen || standard).id;
-  const preview = () => { $('preview').href = '/play?id=' + select.value; };
-  select.addEventListener('change', preview);
-  preview();
+let lastFriends = '';
+async function loadFriends(){
+  try{
+    const data = await Site.request('/api/friends');
+    const text = JSON.stringify(data);
+    if (text !== lastFriends){ friendData = data; lastFriends = text; renderFriends(); }
+  }catch(e){}
 }
 
+async function loadGames(){
+  const data = await Site.request('/api/variants');
+  for (const select of [$('game'), $('seekGame')]){
+    for (const v of data.variants){
+      const option = node('option', v.builtin ? I18N.gameName(v.name)
+        : v.name + ' (' + v.width + '×' + v.height + (v.original ? ', Original' : v.owner ? ', ' + t('von {owner}', { owner:v.owner }) : '') + ')');
+      option.value = v.id;
+      if (v.name === '10x10 Chess') select.prepend(option);   // das 10x10 zuerst
+      else select.appendChild(option);
+    }
+    const wanted = new URLSearchParams(location.search).get('game');
+    const standard = data.variants.find(v => v.builtin);
+    const tenByTen = data.variants.find(v => v.name === '10x10 Chess');
+    select.value = data.variants.some(v => String(v.id) === wanted) ? wanted : (tenByTen || standard).id;
+  }
+  variants = data.variants;
+  const preview = () => { $('preview').href = '/play?id=' + $('game').value; Site.infoButton($('infoBoxFriend'), +$('game').value); };
+  $('game').addEventListener('change', preview);
+  $('seekGame').addEventListener('change', () => Site.infoButton($('infoBoxSeek'), +$('seekGame').value));
+  Site.infoButton($('infoBoxSeek'), +$('seekGame').value);
+  preview();
+}
+let variants = [];
+
 $('search').addEventListener('input', renderPlayers);
+$('slow').addEventListener('change', () => { renderModes(); renderPlayers(); });
+for (const id of ['friendly', 'chess960', 'blind']) $(id).addEventListener('change', renderModes);
+
+/* ---------------- Reiter ---------------- */
+function showTab(name){
+  for (const tab of ['friend', 'seek']){
+    $('pane' + tab[0].toUpperCase() + tab.slice(1)).hidden = tab !== name;
+    $('tab' + tab[0].toUpperCase() + tab.slice(1)).setAttribute('aria-selected', tab === name);
+  }
+  if (location.hash.replace(/=.*/, '') !== '#' + name) history.replaceState(null, '', '#' + name);
+}
+for (const b of document.querySelectorAll('.tabs [data-tab]')) b.addEventListener('click', () => showTab(b.dataset.tab));
+
+/* ---------------- Spielsuche ---------------- */
+let seekTimer = null, seekGameId = 0, seekEngineAt = 0;
+const POLL_MS = 2000;
+
+function engineUrl(rating){
+  const v = variants.find(x => x.id === seekGameId);
+  return (v && v.builtin ? '/chess?auto=1' : '/play?id=' + seekGameId + '&auto=1') + '&rating=' + rating;
+}
+
+function stopSeeking(tell){
+  clearTimeout(seekTimer);
+  seekTimer = null;
+  seekEngineAt = 0;
+  $('seekStart').hidden = false;
+  $('seekStop').hidden = true;
+  $('seekGame').disabled = false;
+  if (tell) Site.request('/api/seek/stop', {}).catch(() => {});
+}
+
+function drawSeek(r){
+  const box = $('seekBox');
+  box.hidden = false;
+  box.textContent = '';
+  box.appendChild(node('div', t('Suche läuft … {s} s', { s:r.waited }), 'big'));
+  box.appendChild(node('p', r.searching > 1 ? t('{n} Spieler suchen gerade dieses Spiel.', { n:r.searching - 1 }) : t('Noch niemand sonst sucht dieses Spiel.'), 'sub'));
+  if (r.others.length){
+    box.appendChild(node('p', t('Dort suchen gerade andere:'), 'sub'));
+    const row = node('div', undefined, 'row');
+    for (const o of r.others){
+      row.appendChild(button(I18N.gameName(o.name) + ' (' + o.count + ')', 'small', async () => {
+        $('seekGame').value = o.variant_id;
+        await startSeek();
+      }));
+    }
+    box.appendChild(row);
+  }
+  if (r.fallback){
+    const left = Math.max(0, Math.ceil((seekEngineAt - Date.now()) / 1000));
+    box.appendChild(node('p', t('Niemand gefunden. In {s} s spielst du gegen die Engine (Stufe passend zu deiner Elo {rating}).', { s:left, rating:r.rating }), 'big'));
+    const row = node('div', undefined, 'row');
+    row.append(button(t('Jetzt gegen die Engine'), 'primary', async () => { stopSeeking(true); location.href = engineUrl(r.rating); }),
+               button(t('Weiter nach Menschen suchen'), '', async () => { seekEngineAt = Date.now() + 3600e3; }));
+    box.appendChild(row);
+  }
+}
+
+async function pollSeek(){
+  try{
+    const r = await Site.request('/api/seek', { variant_id:seekGameId });
+    if (r.state === 'matched'){ stopSeeking(false); location.href = '/match?id=' + r.match_id; return; }
+    if (r.state === 'error'){ stopSeeking(true); $('seekBox').hidden = false; $('seekBox').textContent = I18N.server(r.message); return; }
+    if (r.fallback && !seekEngineAt) seekEngineAt = Date.now() + 4000;
+    drawSeek(r);
+    if (r.fallback && Date.now() >= seekEngineAt && seekEngineAt < Date.now() + 3000e3){
+      stopSeeking(true);
+      location.href = engineUrl(r.rating);
+      return;
+    }
+  }catch(e){
+    stopSeeking(false);
+    $('seekBox').hidden = false;
+    $('seekBox').textContent = e.message;
+    return;
+  }
+  seekTimer = setTimeout(pollSeek, POLL_MS);
+}
+
+async function startSeek(){
+  stopSeeking(false);
+  seekGameId = +$('seekGame').value;
+  $('seekStart').hidden = true;
+  $('seekStop').hidden = false;
+  $('seekGame').disabled = true;
+  seekEngineAt = 0;
+  await pollSeek();
+}
+$('seekStart').addEventListener('click', startSeek);
+$('seekStop').addEventListener('click', () => { stopSeeking(true); $('seekBox').hidden = true; });
+window.addEventListener('pagehide', () => { if (seekTimer) navigator.sendBeacon && navigator.sendBeacon('/api/seek/stop', new Blob(['{}'], { type:'application/json' })); });
 
 (async function start(){
   await Site.ready;
@@ -299,11 +534,17 @@ $('search').addEventListener('input', renderPlayers);
     return;
   }
   $('content').hidden = false;
+  if (location.hash.startsWith('#chat')){ location.replace('/friends' + location.hash); return; }
   try{ await loadGames(); }
   catch(e){ $('error').textContent = e.message; }
-  await Promise.all([loadOverview(true), loadPlayers()]);
+  await Promise.all([loadOverview(true), loadPlayers(), loadFriends()]);
+  const hash = location.hash.replace('#', '').split('=');
+  // Chats gibt es auf der Freunde-Seite
+  if (hash[0] === 'chat'){ location.replace('/friends' + location.hash); return; }
+  showTab(hash[0] === 'seek' ? 'seek' : 'friend');
+  renderModes();
   setInterval(() => { if (!document.hidden) loadOverview(false); }, 3000);
-  setInterval(() => { if (!document.hidden) loadPlayers(); }, 12000);
+  setInterval(() => { if (!document.hidden) { loadPlayers(); loadFriends(); } }, 6000);
 })();
 </script>
 </body>

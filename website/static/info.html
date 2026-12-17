@@ -13,12 +13,12 @@
    den Seitenhintergrund (validate_palette.js, dark) */
 .viz{
   --series-1:#3987e5; --series-2:#d95926; --draw:#898781;
-  --ink:#f0efec; --ink-2:#c3c2b7; --ink-3:#898781; --grid:rgba(255,255,255,.12); --surface:#243128;
+  --ink:#f0efec; --ink-2:#c3c2b7; --ink-3:#898781; --grid:rgba(255,255,255,.12); --surface:#4b3727;
 }
 .head{display:flex;flex-wrap:wrap;gap:8px 16px;align-items:center;margin-bottom:8px}
 .head h2{margin:0;font-size:1.6rem}
 .badge{font:700 .78rem system-ui,sans-serif;border:1px solid #3ecf8e;color:#3ecf8e;border-radius:999px;padding:2px 10px}
-.note{border:1px solid var(--gold);background:rgba(245,208,66,.1);border-radius:8px;padding:9px 12px;margin:8px 0}
+.note{border:1px solid var(--gold);background:rgba(227,154,88,.1);border-radius:8px;padding:9px 12px;margin:8px 0}
 .grid2{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,420px),1fr));gap:18px;align-items:start;margin-top:14px}
 .wide{grid-column:1/-1}
 .panel h2{margin-bottom:4px}
@@ -48,7 +48,7 @@ th{color:var(--ink-3);font-weight:600}
 .chips{display:flex;flex-wrap:wrap;gap:6px}
 .chips button{display:flex;align-items:center;gap:6px;border:1px solid var(--line);background:transparent;color:var(--paper);border-radius:999px;padding:4px 12px 4px 6px;cursor:pointer;font:inherit}
 .chips button .icon{width:24px;height:24px}
-.chips button[aria-pressed="true"]{border-color:var(--gold);background:rgba(245,208,66,.18)}
+.chips button[aria-pressed="true"]{border-color:var(--gold);background:rgba(227,154,88,.18)}
 .heat-layout{display:flex;flex-wrap:wrap;gap:18px 28px;align-items:flex-start}
 .heat-box{position:relative;max-width:100%}
 .heat{--cell:min(56px, calc((100vw - 90px) / var(--cols)), calc(560px / var(--cols)));display:grid;grid-template-columns:18px repeat(var(--cols),var(--cell));grid-auto-rows:var(--cell);gap:2px;width:max-content}
@@ -70,7 +70,7 @@ th{color:var(--ink-3);font-weight:600}
 [data-piece]{cursor:help}
 button[data-piece]{cursor:pointer}
 .piece-cell[tabindex]{text-decoration:underline dotted rgba(255,255,255,.35);text-underline-offset:4px}
-.piece-pop{position:fixed;z-index:30;pointer-events:none;width:min(440px,calc(100vw - 16px));max-height:calc(100vh - 16px);overflow:hidden;background:#1d2a21;border:2px solid var(--gold);border-radius:12px;padding:12px 14px;font:.88rem/1.4 system-ui,sans-serif;color:var(--paper);box-shadow:0 14px 40px rgba(0,0,0,.55)}
+.piece-pop{position:fixed;z-index:30;pointer-events:none;width:min(440px,calc(100vw - 16px));max-height:calc(100vh - 16px);overflow:hidden;background:#4b3727;border:2px solid var(--gold);border-radius:12px;padding:12px 14px;font:.88rem/1.4 system-ui,sans-serif;color:var(--paper);box-shadow:0 14px 40px rgba(0,0,0,.55)}
 .piece-pop[hidden]{display:none}
 .piece-pop .info-head{margin-bottom:8px}
 .piece-pop .info-head .icon{width:40px;height:40px}
@@ -79,7 +79,7 @@ button[data-piece]{cursor:pointer}
 .scale{flex:1 1 220px;min-width:200px;max-width:340px;font:.88rem system-ui,sans-serif;color:var(--ink-2)}
 .scale .ramp{height:12px;border-radius:4px;margin:6px 0 4px}
 .scale .ends{display:flex;justify-content:space-between;color:var(--ink-3);font-size:.8rem}
-.tip{position:fixed;z-index:20;pointer-events:none;background:#101813;border:1px solid var(--line);border-radius:6px;padding:6px 10px;font:.85rem system-ui,sans-serif;color:var(--ink);max-width:260px;box-shadow:0 6px 20px rgba(0,0,0,.4)}
+.tip{position:fixed;z-index:20;pointer-events:none;background:#2a1b10;border:1px solid var(--line);border-radius:6px;padding:6px 10px;font:.85rem system-ui,sans-serif;color:var(--ink);max-width:260px;box-shadow:0 6px 20px rgba(0,0,0,.4)}
 .minis{display:flex;flex-wrap:wrap;gap:14px;margin-top:16px}
 .mini{background:transparent;border:1px solid var(--line);border-radius:8px;padding:8px;cursor:pointer;color:var(--paper);font:inherit}
 .mini[aria-pressed="true"]{border-color:var(--gold)}
@@ -103,6 +103,25 @@ button[data-piece]{cursor:pointer}
 .columns-axis span{flex:1;text-align:center}
 svg.line{width:100%;height:auto;display:block}
 svg.line text{font:11px system-ui,sans-serif;fill:var(--ink-3)}
+.game-pick{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin:0 0 14px}
+.game-pick label{font-weight:700;color:var(--muted)}
+.game-pick select{min-width:min(100%,280px);font-size:1rem}
+/* Regeln-Ansicht: nur die Regeln aller Figuren */
+.rules-only .grid2 > section:not(#rulesPanel),.rules-only .pattern-hint,.rules-only #summary{display:none !important}
+#rulesList .rule-piece{border-top:1px solid var(--line);padding:12px 0}
+#rulesList .rule-piece h3{margin:0 0 8px;display:flex;align-items:center;gap:8px}
+#rulesList .rule-piece h3 .icon{width:30px;height:30px}
+#rulesPanel .info-general .rules{display:block}
+/* Handy: Tabellen ohne Seitwaerts-Scrollen, Karten der Phase zu zweit nebeneinander */
+@media (max-width:760px){
+  .table-scroll{overflow-x:visible}
+  .table-scroll table{table-layout:fixed;font-size:.78rem}
+  .table-scroll th,.table-scroll td{padding:5px 2px;overflow-wrap:anywhere}
+  .table-scroll th:first-child,.table-scroll td:first-child{width:27%}
+  .piece-cell{gap:4px}.piece-cell .icon{width:18px;height:18px}
+  .minis{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+  .mini{padding:6px;min-width:0}.mini .m{margin-left:auto;margin-right:auto;width:max-content;max-width:100%}
+}
 </style>
 </head>
 <body>
@@ -110,34 +129,45 @@ svg.line text{font:11px system-ui,sans-serif;fill:var(--ink-3)}
   <header class="top">
     <div class="sitebar" id="siteBar"></div>
   </header>
+  <div class="game-pick">
+    <label for="gamePick">Spiel</label>
+    <select id="gamePick" aria-label="Spiel wählen"></select>
+  </div>
   <div class="error" id="error" role="alert"></div>
 
   <div id="content" hidden>
     <div class="head">
       <h2 id="title"></h2>
       <a class="btn small" id="back" href="/play">← Zum Spiel</a>
+      <button type="button" class="btn small" id="rulesToggle" aria-pressed="false">Regeln</button>
       <a class="btn small primary" id="playLink" href="/computer">Gegen die Engine spielen</a>
     </div>
-    <p class="sub" id="summary"></p>
-    <p class="pattern-hint">Zeig auf eine Figur oder tipp sie an: Dann siehst du, wie sie zieht.</p>
+    <p class="sub desk-only" id="summary"></p>
+    <p class="pattern-hint desk-only">Zeig auf eine Figur oder tipp sie an: Dann siehst du, wie sie zieht.</p>
 
     <div class="grid2">
+      <section class="panel wide" id="rulesPanel" hidden>
+        <h2>Regeln der Figuren</h2>
+        <p class="hint" id="rulesLegend"></p>
+        <div id="rulesList"></div>
+      </section>
+
       <section class="panel">
         <h2>Figurenstärken</h2>
-        <p class="sub" id="valuesSub"></p>
+        <p class="sub desk-only" id="valuesSub"></p>
         <div class="bars" id="values"></div>
         <div class="key"><span><i class="sw" style="background:var(--series-1)"></i>Vom Computer gelernt</span><span><i class="tick"></i>Schätzung nur aus den Regeln</span></div>
       </section>
 
       <section class="panel">
         <h2>Wichtige Hinweise</h2>
-        <p class="sub">Kurz und knapp: worauf es bei diesen Figuren ankommt.</p>
+        <p class="sub desk-only">Kurz und knapp: worauf es bei diesen Figuren ankommt.</p>
         <ul class="tips" id="tips"></ul>
       </section>
 
       <section class="panel wide" id="balancePanel" hidden>
         <h2>Siege nach Farbe</h2>
-        <p class="sub" id="balanceSub"></p>
+        <p class="sub desk-only" id="balanceSub"></p>
         <div class="balance" id="balance" aria-hidden="true"></div>
         <div class="key" id="balanceKey"></div>
       </section>
@@ -170,13 +200,13 @@ svg.line text{font:11px system-ui,sans-serif;fill:var(--ink-3)}
 
       <section class="panel">
         <h2>Wert je Spielphase</h2>
-        <p class="sub" id="phaseSub"></p>
+        <p class="sub desk-only" id="phaseSub"></p>
         <div class="table-scroll"><table id="phaseTable"></table></div>
       </section>
 
       <section class="panel">
         <h2>Beweglichkeit und Überleben</h2>
-        <p class="sub">Ø mögliche Züge je Figur · Ø wie viele davon jede Seite noch hat.</p>
+        <p class="sub desk-only">Ø mögliche Züge je Figur · Ø wie viele davon jede Seite noch hat.</p>
         <div class="table-scroll"><table id="mobilityTable"></table></div>
       </section>
     </div>

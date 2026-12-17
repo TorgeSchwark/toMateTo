@@ -127,12 +127,12 @@ int exchange(const vmg::Move&, vmg::Color mover, std::bitset<vmg::kMaxSquares>& 
 
 } // namespace
 
-bool attacks_square(const vmg::Variant& v, const vmg::Position& p, int from, int to) {
+bool attacks_square(const vmg::Variant& v, const vmg::Position& p, int from, int to, const vmg::Zones* zones) {
     const vmg::Cell& c = p.cells[static_cast<std::size_t>(from)];
     if (c.empty()) return false;
     auto walled = [&](int sq) {
         return p.cells[static_cast<std::size_t>(sq)].empty() &&
-               vmg::is_closed(v, p, sq, static_cast<vmg::Color>(c.color), from);
+               closed_for(v, p, zones, sq, static_cast<vmg::Color>(c.color), from);
     };
     return reaches_capture(v, c.type, c.color, from, to,
                            [&](int sq) { return p.cells[static_cast<std::size_t>(sq)].empty() && !walled(sq); }) &&
@@ -141,10 +141,11 @@ bool attacks_square(const vmg::Variant& v, const vmg::Position& p, int from, int
 
 void PieceList::build(const VariantTables& t, const vmg::Position& p) {
     count = {0, 0};
-    for (int sq = 0; sq < t.squares; ++sq) {
-        const vmg::Cell& c = p.cells[static_cast<std::size_t>(sq)];
-        if (!c.empty()) squares[c.color][static_cast<std::size_t>(count[c.color]++)] = static_cast<uint16_t>(sq);
-    }
+    vmg::for_each_piece(p, t.squares, [&](int sq) {
+        const vmg::Color color = p.cells[static_cast<std::size_t>(sq)].color;
+        squares[color][static_cast<std::size_t>(count[color]++)] = static_cast<uint16_t>(sq);
+    });
+    zones.build(t.v, p);
 }
 
 void AttackMap::build(const VariantTables& t, const vmg::Position& p, const PieceList& pieces) {
@@ -163,13 +164,16 @@ void AttackMap::build(const VariantTables& t, const vmg::Position& p, const Piec
             const vmg::Cell& c = p.cells[static_cast<std::size_t>(from)];
             const int worth = exchange_value(t, c.type);
             ++piece_number;
-            for_each_attack(t, p, c.type, c.color, from, -1, [&](int sq) {
-                const std::size_t at = static_cast<std::size_t>(sq);
-                if (seen[at] == piece_number) return;
-                seen[at] = piece_number;
-                if (n[at] < 255) ++n[at];
-                low[at] = std::min(low[at], worth);
-            });
+            for_each_attack(
+                t, p, c.type, c.color, from, -1,
+                [&](int sq) {
+                    const std::size_t at = static_cast<std::size_t>(sq);
+                    if (seen[at] == piece_number) return;
+                    seen[at] = piece_number;
+                    if (n[at] < 255) ++n[at];
+                    low[at] = std::min(low[at], worth);
+                },
+                &pieces.zones);
         }
     }
 }
@@ -223,7 +227,7 @@ int static_exchange(const VariantTables& t, const vmg::Position& p, const PieceL
                 bool clear = true;
                 if (a.step != 0)
                     for (int sq = from + a.step; sq != m.to; sq += a.step)
-                        if (!empty(sq) || ((v.has_blocks || v.has_wards) && vmg::is_closed(v, p, sq, color, from, m.from))) {
+                        if (!empty(sq) || closed_for(v, p, &pieces.zones, sq, color, from, m.from)) {
                             clear = false;
                             break;
                         }
@@ -247,7 +251,7 @@ int static_exchange(const VariantTables& t, const vmg::Position& p, const PieceL
             const int worth = exchange_value(t, c.type);
             if (worth >= value) continue;
             const auto passable = [&](int sq) {
-                return empty(sq) && !((v.has_blocks || v.has_wards) && vmg::is_closed(v, p, sq, color, from, m.from));
+                return empty(sq) && !closed_for(v, p, &pieces.zones, sq, color, from, m.from);
             };
             if (reaches_capture(v, c.type, c.color, from, m.to, passable)) {
                 best = from;

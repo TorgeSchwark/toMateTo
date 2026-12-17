@@ -1,0 +1,436 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<link rel="icon" href="/favicon.ico?v=2" sizes="32x32">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ToMateTo – Freunde</title>
+<link rel="stylesheet" href="/static/common.css">
+<link rel="stylesheet" href="/static/site.css">
+<style>
+.friends{display:grid;grid-template-columns:minmax(280px,420px) 1fr;gap:20px;align-items:start}
+@media (max-width:820px){.friends{grid-template-columns:1fr}}
+.stack{display:flex;flex-direction:column;gap:18px;min-width:0}
+.panel-head{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px;margin-bottom:10px}
+.panel-head h2{margin:0;display:flex;align-items:center;gap:8px}
+.badge{background:var(--tomato);color:#fff;border-radius:999px;font:700 .75rem/1 system-ui,sans-serif;padding:4px 8px}
+ul.plain{list-style:none;margin:0;padding:0;display:grid;gap:6px}
+ul.plain li{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:6px 12px;border:1px solid var(--line);border-radius:8px;padding:7px 11px}
+ul.plain li.selected{border-color:var(--gold);background:rgba(255,255,255,.06)}
+ul.plain li.clickable{cursor:pointer;transition:background .15s,border-color .15s}
+ul.plain li.clickable:hover{background:rgba(255,255,255,.08);border-color:rgba(255,255,255,.3)}
+.person a:hover{color:var(--gold)}
+.dot{display:inline-block;width:10px;height:10px;border-radius:50%;background:#59645a;margin-right:6px;flex:none}
+.dot.on{background:#3ecf8e;box-shadow:0 0 6px #3ecf8e}
+.person{display:flex;align-items:center;gap:4px;min-width:0}
+.person a{color:inherit;font-weight:700;overflow-wrap:anywhere}
+.person .sub{margin-left:6px}
+.friend-actions{display:flex;flex-wrap:wrap;gap:6px}
+.search input{width:100%}
+h3.small{margin:14px 0 6px;font-size:1rem;color:var(--muted)}
+.chat .log{max-height:420px;min-height:220px;overflow:auto;display:flex;flex-direction:column;gap:6px;padding:10px;
+  border:1px solid var(--line);border-radius:10px;margin-bottom:8px}
+.chat .msg{max-width:85%;padding:6px 10px;border-radius:10px;background:rgba(255,255,255,.08);white-space:pre-wrap;overflow-wrap:anywhere}
+.chat .msg.mine{align-self:flex-end;background:rgba(62,207,142,.22)}
+.chat .msg time{display:block;font-size:.72rem;color:var(--muted)}
+.chat form{display:flex;gap:8px}
+.extras{display:flex;flex-wrap:wrap;gap:8px;margin:0 0 12px}
+.extras label{display:inline-flex;align-items:center;gap:7px;border:1px solid var(--line);border-radius:999px;padding:6px 12px;cursor:pointer;font-size:.92rem}
+.extras label:has(input:checked){border-color:var(--gold);background:rgba(227,154,88,.14)}
+.extras small{color:var(--muted)}
+.chat form input{flex:1;min-width:0}
+.play-form{display:grid;gap:10px}
+.play-form select{width:100%}
+.modes{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:8px}
+.modes label{display:flex;gap:8px;align-items:flex-start;border:1px solid var(--line);border-radius:10px;padding:9px 11px;cursor:pointer}
+.modes label:has(input:checked){border-color:var(--gold);background:rgba(255,255,255,.06)}
+.modes small{display:block;color:var(--muted)}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header class="top"><div class="sitebar" id="siteBar"></div></header>
+  <div class="error" id="error" role="alert"></div>
+  <div class="notice" id="notice" role="status"></div>
+
+  <div class="friends" id="page" hidden>
+    <div class="stack">
+      <section class="panel">
+        <div class="panel-head">
+          <h2>Freunde <span class="badge" id="friendBadge" hidden></span></h2>
+        </div>
+        <p class="hint" style="margin-top:0">Klick auf einen Eintrag öffnet den Chat, „Spielen“ startet sofort eine Partie.</p>
+        <div id="incomingBox" hidden>
+          <h3 class="small">Anfragen an dich</h3>
+          <ul class="plain scroll-list short" id="incoming"></ul>
+        </div>
+        <ul class="plain scroll-list" id="friendList"></ul>
+        <p class="hint" id="noFriends" hidden>Noch keine Freunde. Unten kannst du nach Spielern suchen.</p>
+        <div id="outgoingBox" hidden>
+          <h3 class="small">Deine offenen Anfragen</h3>
+          <ul class="plain scroll-list short" id="outgoing"></ul>
+        </div>
+      </section>
+
+      <section class="panel search">
+        <h2>Neuen Freund finden</h2>
+        <label class="field">Spieler suchen
+          <input type="search" id="addSearch" maxlength="30" autocomplete="off" placeholder="Name eingeben …">
+        </label>
+        <ul class="plain scroll-list short" id="addResults"></ul>
+      </section>
+    </div>
+
+    <div class="stack">
+      <section class="panel" id="playPanel" hidden>
+        <div class="panel-head">
+          <h2 id="playTitle"></h2>
+          <button type="button" class="btn small" id="playClose">Schließen</button>
+        </div>
+        <form class="play-form" id="playForm">
+          <label class="field">Spiel
+            <select id="playGame"></select>
+          </label>
+          <label class="field">Deine Farbe
+            <select id="playColor">
+              <option value="r">Zufall</option>
+              <option value="w">Weiß</option>
+              <option value="b">Schwarz</option>
+            </select>
+          </label>
+          <div class="modes" role="radiogroup" aria-label="Art der Partie">
+            <label><input type="radio" name="mode" value="friendly" checked>
+              <span><b>Freundschaftsspiel</b><small>ohne Wertung – die Elo bleibt, wie sie ist</small></span></label>
+            <label><input type="radio" name="mode" value="rated">
+              <span><b>Gewertet</b><small>zählt für die Elo</small></span></label>
+            <label><input type="radio" name="mode" value="slow">
+              <span><b>Fernschach</b><small>gewertet, ein Zug pro Tag reicht</small></span></label>
+          </div>
+          <div class="extras">
+            <label><input type="checkbox" id="play960"> 960 <small>gemischte Grundaufstellung</small></label>
+            <label><input type="checkbox" id="playBlind"> Blind <small>nur sehen, was die eigenen Figuren erreichen</small></label>
+          </div>
+          <button type="submit" class="btn primary" id="playSend">Einladung schicken</button>
+        </form>
+        <div id="playWait" hidden>
+          <p id="playWaitText"></p>
+          <button type="button" class="btn small" id="playCancel">Einladung zurückziehen</button>
+        </div>
+      </section>
+
+      <section class="panel chat" id="chatPanel" hidden>
+        <div class="panel-head">
+          <h2 id="chatTitle"></h2>
+          <span class="friend-actions">
+            <button type="button" class="btn small primary" id="chatPlay">Spielen</button>
+            <button type="button" class="btn small" id="chatClose">Schließen</button>
+          </span>
+        </div>
+        <div class="log" id="chatLog" aria-live="polite"></div>
+        <form id="chatForm">
+          <input type="text" id="chatText" maxlength="500" autocomplete="off" placeholder="Nachricht schreiben …">
+          <button type="submit" class="btn primary">Senden</button>
+        </form>
+        <p class="hint" id="chatHint" hidden>Schreiben kannst du Freunden und Gegnern aus einer Partie.</p>
+      </section>
+
+      <section class="panel" id="emptyRight">
+        <h2>Chats</h2>
+        <p class="hint" style="margin:0">Klick links auf einen Eintrag, um den Chat zu öffnen. „Spielen“ lädt zu einer Partie ein.</p>
+      </section>
+    </div>
+  </div>
+</div>
+
+<script src="/static/config.js"></script>
+<script src="/static/lang-en.js"></script>
+<script src="/static/i18n.js"></script>
+<script src="/static/site.js"></script>
+<script src="/static/levy.js"></script>
+<script>
+'use strict';
+const $ = id => document.getElementById(id);
+const node = Site.node;
+let friendData = { friends:[], incoming:[], outgoing:[] }, conversations = [], people = new Map();
+
+function button(text, cls, action){
+  const b = node('button', text, 'btn small' + (cls ? ' ' + cls : ''));
+  b.type = 'button';
+  b.addEventListener('click', async () => {
+    b.disabled = true;
+    $('error').textContent = '';
+    try{ await action(); }catch(e){ $('error').textContent = e.message; }
+    b.disabled = false;
+  });
+  return b;
+}
+
+function personLine(p, extra){
+  const li = node('li');
+  li.dataset.id = p.id;
+  const who = node('span', undefined, 'person');
+  const dot = node('span', undefined, 'dot' + (p.online ? ' on' : ''));
+  dot.title = p.online ? t('gerade online') : t('offline');
+  const link = node('a', p.name);
+  link.href = '/profile?id=' + p.id;
+  who.append(dot, link);
+  if (p.rating !== undefined && !p.guest) who.appendChild(node('span', p.rating + ' Elo', 'sub'));
+  if (p.unread) who.appendChild(node('span', String(p.unread), 'badge'));
+  const actions = node('span', undefined, 'friend-actions');
+  for (const element of extra) actions.appendChild(element);
+  li.append(who, actions);
+  return li;
+}
+
+/* ---------------- Freunde ---------------- */
+function renderFriends(){
+  const { friends, incoming, outgoing } = friendData;
+  // Freunde und alle, mit denen es schon Nachrichten gibt: online zuerst, dann ungelesen, dann nach Name
+  people = new Map(friends.map(f => [f.id, { ...f, friend:true }]));
+  for (const c of conversations){
+    if (!people.has(c.id)) people.set(c.id, { id:c.id, name:c.name, online:c.online, unread:c.unread, friend:false });
+  }
+  const sorted = [...people.values()].sort((a, b) => (b.online - a.online) || (b.unread - a.unread) || a.name.localeCompare(b.name));
+  const list = $('friendList');
+  list.textContent = '';
+  for (const p of sorted){
+    const extra = [button(t('Spielen'), 'primary', async () => openPlay(p.id))];
+    if (!p.friend) extra.unshift(node('span', t('kein Freund'), 'sub'));
+    const li = personLine(p, extra);
+    // der ganze Eintrag oeffnet den Chat; der Name fuehrt zum Profil, "Spielen" zur Einladung
+    li.classList.add('clickable');
+    li.tabIndex = 0;
+    li.title = t('Chat öffnen');
+    li.addEventListener('click', event => { if (!event.target.closest('a,button')) openChat(p.id); });
+    li.addEventListener('keydown', event => { if (event.key === 'Enter' && event.target === li) openChat(p.id); });
+    if (p.id === chatWith || p.id === playWith) li.classList.add('selected');
+    list.appendChild(li);
+  }
+  $('noFriends').hidden = sorted.length > 0;
+  $('incomingBox').hidden = !incoming.length;
+  $('incoming').textContent = '';
+  for (const p of incoming){
+    $('incoming').appendChild(personLine(p, [
+      button(t('Annehmen'), 'primary', async () => { await Site.request('/api/friends/' + p.id + '/accept', {}); await loadFriends(true); Site.refresh(); }),
+      button(t('Ablehnen'), '', async () => { await Site.request('/api/friends/' + p.id + '/decline', {}); await loadFriends(true); Site.refresh(); }),
+    ]));
+  }
+  $('outgoingBox').hidden = !outgoing.length;
+  $('outgoing').textContent = '';
+  for (const p of outgoing){
+    $('outgoing').appendChild(personLine(p, [
+      button(t('Zurückziehen'), '', async () => { await Site.request('/api/friends/' + p.id + '/cancel', {}); await loadFriends(true); }),
+    ]));
+  }
+  const waiting = incoming.length + sorted.reduce((sum, p) => sum + (p.unread || 0), 0);
+  $('friendBadge').hidden = !waiting;
+  $('friendBadge').textContent = waiting;
+}
+
+let lastFriends = '';
+async function loadFriends(force){
+  try{
+    const [f, c] = await Promise.all([Site.request('/api/friends'), Site.request('/api/messages')]);
+    const text = JSON.stringify([f, c]);
+    if (text === lastFriends && !force) return;
+    lastFriends = text;
+    friendData = f;
+    conversations = c.conversations;
+    renderFriends();
+  }catch(e){ /* naechster Versuch beim naechsten Takt */ }
+}
+
+let searchTimer = null;
+$('addSearch').addEventListener('input', () => {
+  clearTimeout(searchTimer);
+  searchTimer = setTimeout(searchPlayers, 250);
+});
+async function searchPlayers(){
+  const wanted = $('addSearch').value.trim();
+  const box = $('addResults');
+  box.textContent = '';
+  if (wanted.length < 2) return;
+  try{
+    const { players } = await Site.request('/api/players?q=' + encodeURIComponent(wanted));
+    const known = new Set([...friendData.friends, ...friendData.outgoing, ...friendData.incoming].map(p => p.id));
+    const shown = players.filter(p => !p.guest).slice(0, 12);
+    if (!shown.length) box.appendChild(node('li', t('Kein Spieler mit diesem Namen.')));
+    for (const p of shown){
+      const extra = known.has(p.id) ? [node('span', t('schon in deiner Liste'), 'sub')]
+        : [button(t('+ Freund'), 'primary', async () => {
+            await Site.request('/api/friends', { to:p.id });
+            $('notice').textContent = t('Freundschaftsanfrage an {name} gesendet.', { name:p.name });
+            await loadFriends(true);
+            searchPlayers();
+          })];
+      box.appendChild(personLine(p, extra));
+    }
+  }catch(e){ $('error').textContent = e.message; }
+}
+
+/* ---------------- rechts: Chat oder Partie ---------------- */
+function showRight(){
+  $('emptyRight').hidden = !$('chatPanel').hidden || !$('playPanel').hidden;
+  renderFriends();
+}
+function nameOf(id){ return (people.get(id) || {}).name || ''; }
+
+let chatWith = 0, lastMessage = 0;
+function clock(seconds){
+  const d = new Date(seconds * 1000);
+  return d.toLocaleDateString() === new Date().toLocaleDateString() ? d.toLocaleTimeString([], { hour:'2-digit', minute:'2-digit' })
+    : d.toLocaleString([], { day:'2-digit', month:'2-digit', hour:'2-digit', minute:'2-digit' });
+}
+async function openChat(id){
+  chatWith = id;
+  lastMessage = 0;
+  $('chatLog').textContent = '';
+  $('chatPanel').hidden = false;
+  history.replaceState(null, '', '/friends#chat=' + id);
+  showRight();
+  await loadThread(true);
+  $('chatPanel').scrollIntoView({ behavior:'smooth', block:'nearest' });
+  $('chatText').focus();
+}
+async function loadThread(reset){
+  if (!chatWith) return;
+  try{
+    const d = await Site.request('/api/messages/' + chatWith + '?after=' + (reset ? 0 : lastMessage));
+    $('chatTitle').textContent = t('Chat mit {name}', { name:d.with.name }) + (d.with.online ? ' ●' : '');
+    $('chatForm').hidden = !d.may_write;
+    $('chatHint').hidden = d.may_write;
+    const log = $('chatLog');
+    const atBottom = log.scrollHeight - log.scrollTop - log.clientHeight < 40;
+    for (const m of d.messages){
+      const div = node('div', undefined, 'msg' + (m.mine ? ' mine' : ''));
+      div.append(node('span', m.body), node('time', clock(m.time)));
+      log.appendChild(div);
+      lastMessage = Math.max(lastMessage, m.id);
+    }
+    if (reset && !d.messages.length) log.appendChild(node('p', t('Noch keine Nachrichten – schreib die erste!'), 'hint'));
+    if (reset || atBottom || d.messages.some(m => m.mine)) log.scrollTop = log.scrollHeight;
+    if (d.messages.some(m => !m.mine)){ loadFriends(true); Site.refresh(); }
+  }catch(e){ $('error').textContent = e.message; }
+}
+$('chatForm').addEventListener('submit', async event => {
+  event.preventDefault();
+  const text = $('chatText').value.trim();
+  if (!text || !chatWith) return;
+  try{
+    await Site.request('/api/messages/' + chatWith, { body:text });
+    $('chatText').value = '';
+    const hint = $('chatLog').querySelector('.hint');
+    if (hint) hint.remove();
+    await loadThread(false);
+  }catch(e){ $('error').textContent = e.message; }
+});
+$('chatClose').addEventListener('click', () => {
+  chatWith = 0;
+  $('chatPanel').hidden = true;
+  history.replaceState(null, '', '/friends');
+  showRight();
+});
+$('chatPlay').addEventListener('click', () => { if (chatWith) openPlay(chatWith); });
+
+/* Partie gegen einen Freund: Einladung schicken und warten, bis er annimmt */
+let playWith = 0, games = null, invite = null, knownMatches = new Set(), waitTimer = null;
+async function openPlay(id){
+  playWith = id;
+  if (!games){
+    const data = await Site.request('/api/variants');
+    games = data.variants.slice().sort((a, b) => (b.original - a.original) || (b.builtin - a.builtin) || a.name.localeCompare(b.name));
+    for (const g of games){
+      const label = (g.builtin ? I18N.gameName(g.name) : g.name) + ' (' + g.width + '×' + g.height + (g.original ? ', Original' : '') + ')';
+      $('playGame').appendChild(new Option(label, g.id));
+    }
+    try{ const last = localStorage.getItem('tomateto.friendgame'); if (last && games.some(g => String(g.id) === last)) $('playGame').value = last; }catch(e){}
+  }
+  $('playTitle').textContent = t('Partie gegen {name}', { name:nameOf(id) });
+  $('playForm').hidden = false;
+  $('playWait').hidden = true;
+  $('playPanel').hidden = false;
+  history.replaceState(null, '', '/friends#play=' + id);
+  showRight();
+  $('playPanel').scrollIntoView({ behavior:'smooth', block:'nearest' });
+}
+$('playClose').addEventListener('click', () => {
+  playWith = 0;
+  $('playPanel').hidden = true;
+  history.replaceState(null, '', '/friends');
+  showRight();
+});
+$('playForm').addEventListener('submit', async event => {
+  event.preventDefault();
+  if (!playWith) return;
+  $('error').textContent = '';
+  const mode = new FormData($('playForm')).get('mode');
+  const variantId = +$('playGame').value;
+  try{ localStorage.setItem('tomateto.friendgame', String(variantId)); }catch(e){}
+  $('playSend').disabled = true;
+  try{
+    // laufende Partien merken: eine neue gegen diesen Freund ist die angenommene Einladung
+    const before = await Site.request('/api/overview');
+    knownMatches = new Set(before.active.map(m => m.id));
+    invite = await Site.request('/api/invites', { to:playWith, variant_id:variantId, color:$('playColor').value,
+                                                   slow:mode === 'slow', friendly:mode === 'friendly',
+                                                   chess960:$('play960').checked, blind:$('playBlind').checked });
+    $('playForm').hidden = true;
+    $('playWait').hidden = false;
+    $('playWaitText').textContent = mode === 'slow'
+      ? t('Fernschach-Einladung an {name} gesendet. Die Partie steht unter „Gegen Spieler“, sobald sie angenommen ist.', { name:nameOf(playWith) })
+      : t('Einladung an {name} gesendet – warte auf die Antwort …', { name:nameOf(playWith) });
+    clearInterval(waitTimer);
+    if (mode !== 'slow') waitTimer = setInterval(waitForAnswer, 2500);
+  }catch(e){ $('error').textContent = e.message; }
+  $('playSend').disabled = false;
+});
+async function waitForAnswer(){
+  if (!invite) return;
+  try{
+    const data = await Site.request('/api/overview');
+    const fresh = data.active.find(m => !knownMatches.has(m.id) && m.opponent === nameOf(playWith));
+    if (fresh){ clearInterval(waitTimer); location.href = '/match?id=' + fresh.id; return; }
+    if (!data.outgoing.some(i => i.id === invite.id)){
+      clearInterval(waitTimer);
+      $('playWaitText').textContent = t('{name} hat die Einladung nicht angenommen.', { name:nameOf(playWith) });
+      invite = null;
+      $('playForm').hidden = false;
+    }
+  }catch(e){ /* naechster Versuch */ }
+}
+$('playCancel').addEventListener('click', async () => {
+  clearInterval(waitTimer);
+  if (invite){ try{ await Site.request('/api/invites/' + invite.id + '/cancel', {}); }catch(e){ /* schon erledigt */ } }
+  invite = null;
+  $('playWait').hidden = true;
+  $('playForm').hidden = false;
+});
+
+function openFromHash(){
+  const match = location.hash.match(/^#(chat|play)(?:=(\d+))?$/);
+  if (!match) return;
+  const id = +match[2];
+  if (match[1] === 'play' && id){ openPlay(id); return; }
+  if (id){ openChat(id); return; }
+  // "#chat" ohne Namen: das Gespraech mit ungelesenen Nachrichten, sonst das letzte
+  const first = conversations.find(c => c.unread) || conversations[0];
+  if (first) openChat(first.id);
+}
+
+(async function start(){
+  await Site.ready;
+  if (!Site.user){ Site.loginNeeded(t('Melde dich an, um deine Freunde zu sehen.')); return; }
+  if (Site.user.guest){
+    $('error').textContent = t('Freunde und Chats gibt es mit einem Konto. Auf deinem Profil kannst du aus dem Gast-Namen ein Konto machen.');
+    return;
+  }
+  $('page').hidden = false;
+  await loadFriends(true);
+  openFromHash();
+  window.addEventListener('hashchange', openFromHash);
+  setInterval(() => { if (!document.hidden) loadFriends(false); }, 8000);
+  setInterval(() => { if (chatWith && !document.hidden) loadThread(false); }, 4000);
+})();
+</script>
+</body>
+</html>

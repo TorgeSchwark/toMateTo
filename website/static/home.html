@@ -22,7 +22,7 @@ aside{flex:1 1 320px;min-width:min(100%,300px);max-width:520px;display:flex;flex
 .versus .dot{display:inline-block;width:.85em;height:.85em;border-radius:50%;border:2px solid #fff;flex:none;transform:translateY(1px)}
 .versus .dot.w{background:#fffdf4;border-color:#1a1a1a}
 .versus .dot.b{background:#26201d;border-color:#f1ece0}
-.cross td,.cross th{text-align:center;white-space:nowrap;padding:6px 8px}.cross td.now{background:rgba(245,208,66,.22)}.cross .name{text-align:left;font-weight:700}
+.cross td,.cross th{text-align:center;white-space:nowrap;padding:6px 8px}.cross td.now{background:rgba(227,154,88,.22)}.cross .name{text-align:left;font-weight:700}
 .counter{font:.95rem system-ui,sans-serif;color:var(--muted);margin:6px 0 4px}
 .counter b{color:var(--paper)}
 .bar{height:8px;border-radius:999px;background:rgba(255,255,255,.14);overflow:hidden}
@@ -32,13 +32,13 @@ aside{flex:1 1 320px;min-width:min(100%,300px);max-width:520px;display:flex;flex
 #status.past{background:var(--gold);color:#16130f;font-weight:700}
 .tip{margin:0;color:var(--muted);font:.88rem/1.45 system-ui,sans-serif}
 .standings td.num,.standings th.num{text-align:right;white-space:nowrap}
-.standings tr.now td{background:rgba(245,208,66,.14)}
+.standings tr.now td{background:rgba(227,154,88,.14)}
 .standings .rank{color:var(--muted);width:1.6em}
 .standings .name{font-weight:700}
 .standings small{display:block;color:var(--muted);font-weight:400}
 #gameList{position:relative;display:flex;flex-direction:column;gap:2px;margin:0;padding:0;list-style:none}
 #gameList li{display:flex;gap:8px;align-items:baseline;padding:5px 8px;border-radius:7px;font:.92rem system-ui,sans-serif;color:var(--muted)}
-#gameList li.now{background:rgba(245,208,66,.16);color:var(--paper)}
+#gameList li.now{background:rgba(227,154,88,.16);color:var(--paper)}
 #gameList li .nr{flex:none;width:1.6em;color:var(--muted)}
 #gameList li .res{margin-left:auto;white-space:nowrap}
 .line{display:flex;gap:10px;align-items:flex-start;padding:9px 0;border-top:1px solid var(--line)}
@@ -50,7 +50,7 @@ aside{flex:1 1 320px;min-width:min(100%,300px);max-width:520px;display:flex;flex
 .line .moves button{background:var(--panel);color:var(--paper);border:1px solid var(--line);border-radius:6px;padding:3px 8px;cursor:pointer;font-size:.92rem}
 .line .moves button:hover,.line .moves button:focus-visible{border-color:var(--gold)}
 .line .moves button[aria-pressed="true"]{background:var(--gold);color:#16130f;font-weight:700}
-.line.played{background:rgba(245,208,66,.08)}
+.line.played{background:rgba(227,154,88,.08)}
 #preview{margin-top:8px;background:var(--gold);color:#1a1613;border-radius:8px;padding:8px 12px;width:0;min-width:100%;
   display:flex;flex-wrap:wrap;gap:8px;align-items:center;font-weight:700}
 #preview .btn{color:#1a1613;border-color:#1a1613}
@@ -71,7 +71,7 @@ aside{flex:1 1 320px;min-width:min(100%,300px);max-width:520px;display:flex;flex
     <div class="sitebar" id="siteBar"></div>
   </header>
 
-  <div class="intro"><p><b>Vier Engines, ein Turnier.</b> Sie spielen auf einem Brett mit Figuren, die es im normalen Schach nicht gibt – eine Partie nach der anderen, wie live.</p></div>
+  <div class="intro"><p><b>Vier Engines, ein Turnier.</b><span class="desk-only"> Sie spielen auf einem Brett mit Figuren, die es im normalen Schach nicht gibt – eine Partie nach der anderen, wie live.</span></p></div>
   <div class="error" id="error" role="alert"></div>
 
   <div class="notready panel" id="notReady" hidden>
@@ -94,7 +94,7 @@ aside{flex:1 1 320px;min-width:min(100%,300px);max-width:520px;display:flex;flex
         <span id="previewText"></span>
         <button type="button" class="btn small" id="closePreview">Zurück zur Stellung</button>
       </div>
-      <p class="tip" style="margin-top:10px">Tipp: Mit „◀“ gehst du einen Zug zurück – dann zeigt die Analyse an der Seite, was die Engine dort gesehen hat.</p>
+      <p class="tip desk-only" style="margin-top:10px">Tipp: Mit „◀“ gehst du einen Zug zurück – dann zeigt die Analyse an der Seite, was die Engine dort gesehen hat.</p>
     </div>
 
     <aside>
@@ -107,6 +107,7 @@ aside{flex:1 1 320px;min-width:min(100%,300px);max-width:520px;display:flex;flex
       <div id="status" aria-live="polite"></div>
       <div class="row">
         <button type="button" class="btn small" id="flip">Brett drehen</button>
+        <button type="button" class="btn small" id="analysisToggle" aria-pressed="false">Analyse zeigen</button>
         <button type="button" class="btn small primary" id="backLive" hidden>Zurück zur laufenden Partie</button>
       </div>
 
@@ -127,15 +128,15 @@ aside{flex:1 1 320px;min-width:min(100%,300px);max-width:520px;display:flex;flex
             <tbody></tbody>
           </table>
         </div>
-        <p class="hint">Sieg = 1 Punkt, Remis = ½. Gezählt werden die Partien, die du bis hier zu Ende gesehen hast.</p>
+        <p class="hint">Sieg = 1 Punkt, Remis = ½.<span class="desk-only"> <span>Gezählt werden die Partien, die du bis hier zu Ende gesehen hast.</span></span></p>
       </section>
 
-      <section class="panel">
+      <section class="panel desk-only">
         <h2>Turnierbaum</h2>
         <ul id="gameList" class="scroll-list short"></ul>
       </section>
 
-      <a class="info-button" id="infoLink" href="/play" hidden><span class="mark" aria-hidden="true">✦</span><span><strong>Figuren entdecken</strong><small>Was hat der Computer in diesem Spiel gelernt? Wie stark ist jede Figur, wo steht sie am besten?</small></span></a>
+      <a class="info-button" id="infoLink" href="/play" hidden><span class="mark" aria-hidden="true">✦</span><span><strong><span class="desk-only">Figuren entdecken</span><span class="mob-only">Spiel-Tipps</span></strong><small>Was hat der Computer in diesem Spiel gelernt? Wie stark ist jede Figur, wo steht sie am besten?</small></span></a>
 
       <section class="panel">
         <h2>Züge</h2>
@@ -344,6 +345,7 @@ function renderCross(){
 
 function renderGameList(){
   const list = $('gameList');
+  if (!list) return;     // die Liste gibt es auf der Seite nicht mehr
   list.textContent = '';
   index.games.forEach((entry, i) => {
     const li = Site.node('li', undefined, i === g ? 'now' : '');
@@ -372,10 +374,17 @@ function numbered(step, k){
   return k === 0 ? number + '… ' + text : text;
 }
 
+let analysisOn = false;      // Analyse auch in der aktuellen Stellung zeigen
 function renderAnalysis(){
   const panel = $('analysisPanel');
-  panel.hidden = !review.viewing();
+  // Beim Zurueckblaettern, in alten Partien (Turnierbaum) und auf Wunsch immer
+  const wanted = review.viewing() || old || analysisOn;
+  $('analysisToggle').hidden = review.viewing() || old;
+  $('analysisToggle').setAttribute('aria-pressed', analysisOn);
+  $('analysisToggle').textContent = analysisOn ? t('Analyse verbergen') : t('Analyse zeigen');
+  panel.hidden = !wanted || !current;
   if (panel.hidden) return;
+  if (!review.viewing()) reviewPly = ply;
   const result = current.analysis[reviewPly], position = current.states[reviewPly];
   const box = $('lines');
   box.textContent = '';
@@ -420,6 +429,7 @@ const review = GameReview({
   show: past => { reviewPly = past.ply; preview = null; draw(); renderAnalysis(); renderStatus(); markHere(); },
   live: () => { preview = null; draw(); renderAnalysis(); renderStatus(); markHere(); }
 });
+$('analysisToggle').addEventListener('click', () => { analysisOn = !analysisOn; preview = null; draw(); renderAnalysis(); });
 $('closePreview').addEventListener('click', () => { preview = null; draw(); renderAnalysis(); });
 document.addEventListener('keydown', event => {
   if (event.key === 'Escape' && preview){ preview = null; draw(); renderAnalysis(); }
@@ -584,6 +594,10 @@ $('flip').addEventListener('click', () => {
   }
   await openGame(0);
 })();
+</script>
+<script>
+// Handy: der Spiel-Tipps-Knopf steht ueberall direkt unter dem Brett
+if (matchMedia('(max-width: 760px)').matches){ const board = document.querySelector('.board-box'), tips = document.getElementById('infoLink'); if (board && tips) board.after(tips); }
 </script>
 </body>
 </html>

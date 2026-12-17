@@ -16,7 +16,9 @@
 
 namespace gnn {
 
-enum class Level { Beginner, Intermediate, Strong };
+// Acht Stufen "l1" ... "l8" (die Website zeigt sie mit gemessener Elo); die drei
+// alten Namen bleiben: anfaenger = l2, mittel = l4, stark = l8.
+enum class Level { Beginner, Intermediate, Strong, L1, L3, L5, L6, L7 };
 
 bool parse_level(const std::string& text, Level& out);
 const char* level_name(Level level);

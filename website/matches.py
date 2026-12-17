@@ -19,6 +19,10 @@ from rules import opposite, position_key, rating_change, standard_outcome, varia
 from storage import Storage
 
 INVITE_SECONDS = 7 * 24 * 3600
+SLOW_INVITE_SECONDS = 30 * 24 * 3600   # Fernschach: die Einladung bleibt einen Monat offen
+SLOW_CLAIM_SECONDS = 60 * 24 * 3600    # ... und eine liegengebliebene Partie laesst sich nach zwei Monaten beanspruchen
+MAX_SLOW_OPEN = 5                      # offene Fernschach-Einladungen je Konto
+MAX_SLOW_ACTIVE = 25                   # laufende Fernschach-Partien je Konto
 CLAIM_AFTER_SECONDS = 3 * 24 * 3600
 # Grenzen fuer Partien zwischen Menschen. Gemessen auf dem Pi 5 (29.11.) mit
 # dem Server auf nur einem Kern: 100 Partien belegen ihn zu 43 % (95 % der
@@ -56,7 +60,14 @@ class Matches:
 
     # ------------------------------------------------------------ Einladungen
 
-    def invite(self, user: dict, to_id: object, variant_id: object, color: object) -> dict:
+    def invite(self, user: dict, to_id: object, variant_id: object, color: object, slow: object = False,
+               friendly: object = False, chess960: object = False, blind: object = False) -> dict:
+        """friendly: Freundschaftsspiel - zaehlt nicht fuer die Elo. chess960: gemischte
+        Grundaufstellung (wird beim Annehmen ausgelost). blind: beide spielen im Blind-Modus."""
+        slow = 1 if slow is True else 0
+        friendly = 1 if friendly is True else 0
+        chess960 = 1 if chess960 is True else 0
+        blind = 1 if blind is True else 0
         if type(to_id) is not int or type(variant_id) is not int:
             raise ApiError(400, "Bitte Mitspieler und Spiel wählen.")
         if to_id == user["id"]:
@@ -76,21 +87,31 @@ class Matches:
             # Immer nur eine eigene Anfrage gleichzeitig (Pruefen und Anlegen
             # in derselben Transaktion, also auch bei gleichzeitigen Klicks).
             waiting = db.execute("SELECT users.name FROM invites JOIN users ON users.id = to_id "
-                                 "WHERE from_id = ? AND status = 'pending'", (user["id"],)).fetchone()
+                                 "WHERE from_id = ? AND status = 'pending' AND slow = ?",
+                                 (user["id"], slow)).fetchone() if not slow else None
             if waiting:
                 raise ApiError(409, f"Du hast schon eine offene Anfrage an {waiting['name']}. Warte auf die "
                                     "Antwort oder zieh sie zurück.")
+            if slow:
+                open_slow = db.execute("SELECT COUNT(*) FROM invites WHERE from_id = ? AND status = 'pending' "
+                                       "AND slow = 1", (user["id"],)).fetchone()[0]
+                if open_slow >= MAX_SLOW_OPEN:
+                    raise ApiError(409, "Du hast schon 5 offene Fernschach-Anfragen. Warte auf Antworten oder zieh "
+                                        "welche zurück.")
+                if db.execute("SELECT 1 FROM invites WHERE from_id = ? AND to_id = ? AND variant_id = ? AND "
+                              "status = 'pending' AND slow = 1", (user["id"], to_id, variant_id)).fetchone():
+                    raise ApiError(409, "Diese Anfrage hast du schon geschickt.")
             cursor = db.execute(
                 "INSERT INTO invites (from_id, to_id, variant_id, game_name, definition, standard, from_color, "
-                "created) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                "created, slow, friendly, chess960, blind) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 (user["id"], to_id, variant_id, variant["definition"]["name"], definition,
-                 int(variant["builtin"]), color, now))
+                 int(variant["builtin"]), color, now, slow, friendly, chess960, blind))
             return {"id": cursor.lastrowid}
 
     @staticmethod
     def _expire_invites(db, now: int) -> None:
-        db.execute("UPDATE invites SET status = 'expired' WHERE status = 'pending' AND created < ?",
-                   (now - INVITE_SECONDS,))
+        db.execute("UPDATE invites SET status = 'expired' WHERE status = 'pending' AND "
+                   "created < ? - CASE slow WHEN 1 THEN ? ELSE ? END", (now, SLOW_INVITE_SECONDS, INVITE_SECONDS))
 
     def answer(self, user: dict, invite_id: int, action: str) -> dict:
         """action: accept, decline (Eingeladener) oder cancel (Einladender)."""
@@ -107,46 +128,81 @@ class Matches:
                 db.execute("UPDATE invites SET status = ? WHERE id = ?",
                            ("cancelled" if action == "cancel" else "declined", invite_id))
                 return {"ok": True}
-            # in derselben Transaktion gezaehlt: auch gleichzeitige Zusagen
-            # kommen nicht ueber die Grenze. Die Einladung bleibt offen.
+            match_id = self.create_match(db, invite["from_id"], invite["to_id"], invite["from_color"],
+                                         invite["game_name"], invite["definition"], bool(invite["standard"]),
+                                         bool(invite["slow"]), now, invite["variant_id"],
+                                         friendly=bool(invite["friendly"]), chess960=bool(invite["chess960"]),
+                                         blind=bool(invite["blind"]))
+            db.execute("UPDATE invites SET status = 'accepted', match_id = ? WHERE id = ?", (match_id, invite_id))
+            return {"match_id": match_id}
+
+    def create_match(self, db, from_id: int, to_id: int, from_color: str, game_name: str, definition: str,
+                     standard: bool, slow: bool, now: int, variant_id: int | None = None,
+                     friendly: bool = False, chess960: bool = False, blind: bool = False) -> int:
+        """Legt die Partie an (in der Transaktion des Aufrufers). Gezaehlt wird dort:
+        auch gleichzeitige Zusagen kommen nicht ueber die Grenze."""
+        if slow:
+            for who, text in ((to_id, "Du hast schon 25 laufende Fernschach-Partien."),
+                              (from_id, "Dein Gegenüber hat schon 25 laufende Fernschach-Partien.")):
+                active = db.execute("SELECT COUNT(*) FROM matches WHERE status = 'active' AND slow = 1 AND "
+                                    "(white_id = ? OR black_id = ?)", (who, who)).fetchone()[0]
+                if active >= MAX_SLOW_ACTIVE:
+                    raise ApiError(409, text)
+        else:
             running = self._live(db, now)
             if running >= self.max_live:
                 raise ApiError(409, f"Gerade laufen schon {running} von {self.max_live} Partien zwischen "
                                     "Spielern. Bitte versuch es in ein paar Minuten noch einmal.")
-            if self._live(db, now, user["id"]) >= self.per_player:
+            if self._live(db, now, to_id) >= self.per_player:
                 raise ApiError(409, f"Du hast schon {self.per_player} laufende Partien gegen Menschen. "
                                     "Beende erst eine davon.")
-            if self._live(db, now, invite["from_id"]) >= self.per_player:
+            if self._live(db, now, from_id) >= self.per_player:
                 raise ApiError(409, f"Dein Gegenüber hat schon {self.per_player} laufende Partien. "
                                     "Versuch es später noch einmal.")
-            from_color = invite["from_color"]
-            if from_color == "r":
-                from_color = random.SystemRandom().choice("wb")
-            white, black = invite["from_id"], invite["to_id"]
-            if from_color == "b":
-                white, black = black, white
-            fen = START_FEN if invite["standard"] else ""
-            positions = [position_key(START_FEN)] if invite["standard"] else []
-            cursor = db.execute(
-                "INSERT INTO matches (white_id, black_id, game_name, definition, standard, fen, positions, "
-                "created, last_move) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                (white, black, invite["game_name"], invite["definition"], invite["standard"], fen,
-                 json.dumps(positions), now, now))
-            db.execute("UPDATE invites SET status = 'accepted', match_id = ? WHERE id = ?",
-                       (cursor.lastrowid, invite_id))
-            return {"match_id": cursor.lastrowid}
+        if from_color == "r":
+            from_color = random.SystemRandom().choice("wb")
+        white, black = from_id, to_id
+        if from_color == "b":
+            white, black = black, white
+        if chess960:
+            # die Partie bekommt ihre eigene, gemischte Regel-Kopie und laeuft wie jedes eigene Spiel
+            definition = json.dumps(variants.chess960(json.loads(definition), self.movegen), ensure_ascii=False)
+            standard = False
+        fen = START_FEN if standard else ""
+        positions = [position_key(START_FEN)] if standard else []
+        return db.execute(
+            "INSERT INTO matches (white_id, black_id, game_name, definition, standard, fen, positions, "
+            "created, last_move, slow, variant_id, friendly, chess960, blind) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (white, black, game_name, definition, int(standard), fen, json.dumps(positions), now, now,
+             int(slow), variant_id, int(friendly), int(chess960), int(blind))).lastrowid
 
     # ------------------------------------------------------------ Uebersicht
 
     def counts(self, user_id: int) -> dict:
         with self.db.connect() as db:
             invites = db.execute(
-                "SELECT COUNT(*) FROM invites WHERE to_id = ? AND status = 'pending' AND created >= ?",
-                (user_id, int(time.time()) - INVITE_SECONDS)).fetchone()[0]
+                "SELECT COUNT(*) FROM invites WHERE to_id = ? AND status = 'pending' AND "
+                "created >= ? - CASE slow WHEN 1 THEN ? ELSE ? END",
+                (user_id, int(time.time()), SLOW_INVITE_SECONDS, INVITE_SECONDS)).fetchone()[0]
             my_turn = db.execute(
                 "SELECT COUNT(*) FROM matches WHERE status = 'active' AND "
                 "((white_id = ? AND turn = 'w') OR (black_id = ? AND turn = 'b'))", (user_id, user_id)).fetchone()[0]
         return {"invites": invites, "my_turn": my_turn}
+
+    def newest_invite(self, user_id: int) -> dict | None:
+        """Die neueste offene Einladung an dieses Konto - fuer die Meldung oben auf jeder Seite."""
+        now = int(time.time())
+        with self.db.connect() as db:
+            row = db.execute(
+                "SELECT invites.id, invites.game_name, invites.slow, invites.friendly, invites.chess960, "
+                "invites.blind, users.name FROM invites "
+                "JOIN users ON users.id = from_id WHERE to_id = ? AND status = 'pending' AND "
+                "invites.created >= ? - CASE invites.slow WHEN 1 THEN ? ELSE ? END ORDER BY invites.id DESC LIMIT 1",
+                (user_id, now, SLOW_INVITE_SECONDS, INVITE_SECONDS)).fetchone()
+        return {"id": row["id"], "game": row["game_name"], "from": row["name"], "slow": bool(row["slow"]),
+                "friendly": bool(row["friendly"]), "chess960": bool(row["chess960"]),
+                "blind": bool(row["blind"])} if row else None
 
     def overview(self, user: dict) -> dict:
         me = user["id"]
@@ -154,8 +210,9 @@ class Matches:
             invites = db.execute(
                 "SELECT invites.*, a.name AS from_name, a.rating AS from_rating, b.name AS to_name, "
                 "b.rating AS to_rating FROM invites JOIN users a ON a.id = from_id JOIN users b ON b.id = to_id "
-                "WHERE status = 'pending' AND invites.created >= ? AND (from_id = ? OR to_id = ?) "
-                "ORDER BY invites.created DESC", (int(time.time()) - INVITE_SECONDS, me, me)).fetchall()
+                "WHERE status = 'pending' AND invites.created >= ? - CASE invites.slow WHEN 1 THEN ? ELSE ? END "
+                "AND (from_id = ? OR to_id = ?) ORDER BY invites.created DESC",
+                (int(time.time()), SLOW_INVITE_SECONDS, INVITE_SECONDS, me, me)).fetchall()
             base = ("SELECT matches.*, w.name AS white_name, w.rating AS white_now, b.name AS black_name, "
                     "b.rating AS black_now FROM matches JOIN users w ON w.id = white_id "
                     "JOIN users b ON b.id = black_id WHERE (white_id = ? OR black_id = ?) ")
@@ -165,7 +222,8 @@ class Matches:
 
         def invite_row(row, mine_outgoing):
             return {"id": row["id"], "game": row["game_name"], "variant_id": row["variant_id"],
-                    "created": row["created"], "from_color": row["from_color"],
+                    "created": row["created"], "from_color": row["from_color"], "slow": bool(row["slow"]),
+                    "friendly": bool(row["friendly"]), "chess960": bool(row["chess960"]), "blind": bool(row["blind"]),
                     "name": row["to_name"] if mine_outgoing else row["from_name"],
                     "rating": row["to_rating"] if mine_outgoing else row["from_rating"]}
 
@@ -175,6 +233,8 @@ class Matches:
                     "opponent": row["black_name"] if color == "w" else row["white_name"],
                     "opponent_rating": row["black_now"] if color == "w" else row["white_now"],
                     "my_turn": row["status"] == "active" and row["turn"] == color, "status": row["status"],
+                    "slow": bool(row["slow"]), "friendly": bool(row["friendly"]),
+                    "chess960": bool(row["chess960"]), "blind": bool(row["blind"]),
                     "winner": row["winner"], "reason": row["reason"], "ply": row["ply"],
                     "delta": row["white_delta"] if color == "w" else -row["white_delta"],
                     "last_move": row["last_move"]}
@@ -204,7 +264,7 @@ class Matches:
         die gespeicherte FEN)."""
         if row["standard"]:
             return self.movegen.position(row["fen"])
-        protocol = variants.to_protocol(json.loads(row["definition"]))
+        protocol = variants.protocol_of(row["definition"])
         return self.movegen.variant_state(protocol, [entry["move"] for entry in history])
 
     def position_at(self, user: dict, match_id: int, ply: int) -> dict:
@@ -217,7 +277,7 @@ class Matches:
         if row["standard"]:
             state = self.movegen.standard_state(moves)
         else:
-            state = self.movegen.variant_state(variants.to_protocol(json.loads(row["definition"])), moves)
+            state = self.movegen.variant_state(variants.protocol_of(row["definition"]), moves)
         state.pop("ok", None)
         state["legal"], state["reach"] = [], []
         return {"ply": ply, "total": len(history), "state": state, "last": moves[-1] if moves else None}
@@ -230,7 +290,9 @@ class Matches:
                 (row["white_id"], row["black_id"]))}
         opponent = players[row["black_id"] if color == "w" else row["white_id"]]
         live = {"version": row["version"], "opponent_online": opponent["last_seen"] >= time.time() - 120,
-                "idle_seconds": max(0, int(time.time()) - row["last_move"]), "claim_after": self.claim_after}
+                "idle_seconds": max(0, int(time.time()) - row["last_move"]),
+                "claim_after": SLOW_CLAIM_SECONDS if row["slow"] else self.claim_after, "slow": bool(row["slow"]),
+                "friendly": bool(row["friendly"]), "chess960": bool(row["chess960"]), "blind": bool(row["blind"])}
         if known_version == str(row["version"]):
             return {"unchanged": True, **live}
         history = json.loads(row["history"])
@@ -241,16 +303,16 @@ class Matches:
         with self.db.connect() as db:
             invite = db.execute("SELECT variant_id FROM invites WHERE match_id = ?", (row["id"],)).fetchone()
         return {
-            "variant_id": invite["variant_id"] if invite else None,
+            "variant_id": row["variant_id"] or (invite["variant_id"] if invite else None),
             **live, "id": row["id"], "game": row["game_name"], "definition": json.loads(row["definition"]),
             "state": state, "color": color, "status": row["status"], "winner": row["winner"],
             "reason": row["reason"], "ply": row["ply"], "draw_offer": row["draw_offer"],
             "history": [entry["text"] for entry in history],
             "last": history[-1]["move"] if history else None,
-            "white": {"name": players[row["white_id"]]["name"],
+            "white": {"name": players[row["white_id"]]["name"], "id": row["white_id"],
                       "rating": row["white_rating"] if row["status"] == "finished" else
                       players[row["white_id"]]["rating"]},
-            "black": {"name": players[row["black_id"]]["name"],
+            "black": {"name": players[row["black_id"]]["name"], "id": row["black_id"],
                       "rating": row["black_rating"] if row["status"] == "finished" else
                       players[row["black_id"]]["rating"]},
             "white_delta": row["white_delta"],
@@ -342,7 +404,8 @@ class Matches:
         white, black = players[row["white_id"]]["rating"], players[row["black_id"]]["rating"]
         score = {"w": 1.0, "b": 0.0}.get(winner, 0.5)
         # Mit einem Gast gibt es keine Wertung: Gaeste lassen sich beliebig neu anlegen
-        rated = not any(player["guest"] for player in players.values())
+        # ... und ein Freundschaftsspiel zaehlt ausdruecklich nicht
+        rated = not any(player["guest"] for player in players.values()) and not row["friendly"]
         delta = rating_change(white, black, score) if rated else 0
         for user_id, change, color in ((row["white_id"], delta, "w"), (row["black_id"], -delta, "b")):
             if not rated:
@@ -369,7 +432,8 @@ class Matches:
                 db.execute("UPDATE matches SET status = 'aborted', reason = 'abort', version = version + 1, "
                            "last_move = ? WHERE id = ?", (int(time.time()), match_id))
             elif what == "claim":
-                if row["ply"] < 2 or row["turn"] == color or time.time() - row["last_move"] < self.claim_after:
+                waited = SLOW_CLAIM_SECONDS if row["slow"] else self.claim_after
+                if row["ply"] < 2 or row["turn"] == color or time.time() - row["last_move"] < waited:
                     raise ApiError(409, "Einen Sieg wegen Zeit kannst du noch nicht beanspruchen.")
                 self._finish(db, match_id, color, "timeout")
             elif what == "draw":

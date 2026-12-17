@@ -18,6 +18,12 @@ struct Style {
 // An den Massstaeben in README.md geeicht
 constexpr Style kBeginner{1, 120.0, 250, 60'000};
 constexpr Style kIntermediate{3, 25.0, 60, 150'000};
+// Die Stufen dazwischen: flach und zufaellig bis tief und fast ohne Zufall
+constexpr Style kRung1{1, 300.0, 600, 30'000};
+constexpr Style kRung3{2, 60.0, 150, 100'000};
+constexpr Style kRung5{4, 12.0, 40, 300'000};
+constexpr Style kRung6{6, 3.0, 12, 800'000};
+constexpr uint64_t kRung7Nodes = 150'000;     // l7: volle Suche, aber nur so viele Knoten
 constexpr Style kVariety{2, 12.0, 20, 40'000}; // Eroeffnung der starken Stufe
 constexpr int kVarietyPlies = 6;
 constexpr int kVarietyMaxDepth = 24;
@@ -100,21 +106,44 @@ bool varied_opening(Searcher& searcher, const VariantTables& tables, const vmg::
 bool parse_level(const std::string& text, Level& out) {
     if (text == "anfaenger") out = Level::Beginner;
     else if (text == "mittel") out = Level::Intermediate;
-    else if (text == "stark") out = Level::Strong;
+    else if (text == "stark" || text == "l8") out = Level::Strong;
+    else if (text == "l1") out = Level::L1;
+    else if (text == "l2") out = Level::Beginner;
+    else if (text == "l3") out = Level::L3;
+    else if (text == "l4") out = Level::Intermediate;
+    else if (text == "l5") out = Level::L5;
+    else if (text == "l6") out = Level::L6;
+    else if (text == "l7") out = Level::L7;
     else return false;
     return true;
 }
 
 const char* level_name(Level level) {
-    return level == Level::Beginner ? "anfaenger" : level == Level::Intermediate ? "mittel" : "stark";
+    switch (level) {
+        case Level::Beginner: return "anfaenger";
+        case Level::Intermediate: return "mittel";
+        case Level::L1: return "l1";
+        case Level::L3: return "l3";
+        case Level::L5: return "l5";
+        case Level::L6: return "l6";
+        case Level::L7: return "l7";
+        default: return "stark";
+    }
 }
 
 SearchResult choose_move(Searcher& searcher, const VariantTables& tables, const vmg::Position& position,
                          const std::vector<uint64_t>& history, Level level, const Limits& limits,
                          std::mt19937_64& rng) {
     SearchResult result;
+    Limits limited = limits;
+    if (level == Level::L7) {
+        limited.max_nodes = limits.max_nodes ? std::min(limits.max_nodes, kRung7Nodes) : kRung7Nodes;
+        level = Level::Strong;
+    }
     if (level != Level::Strong) {
-        const Style& style = level == Level::Beginner ? kBeginner : kIntermediate;
+        const Style& style = level == Level::L1 ? kRung1 : level == Level::Beginner ? kBeginner
+                           : level == Level::L3 ? kRung3 : level == Level::Intermediate ? kIntermediate
+                           : level == Level::L5 ? kRung5 : kRung6;
         if (soft_choice(searcher, tables, position, history, style, limits, rng, result)) return result;
         // Riesige Stellungen: wenigstens eine normale Suche im selben Budget
         Limits capped = limits;
@@ -122,9 +151,9 @@ SearchResult choose_move(Searcher& searcher, const VariantTables& tables, const 
         return searcher.search(position, capped, history);
     }
     if (static_cast<int>(history.size()) < kVarietyPlies &&
-        varied_opening(searcher, tables, position, history, limits, rng, result))
+        varied_opening(searcher, tables, position, history, limited, rng, result))
         return result;
-    return searcher.search(position, limits, history);
+    return searcher.search(position, limited, history);
 }
 
 } // namespace gnn

@@ -1,0 +1,106 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<link rel="icon" href="/favicon.ico?v=2" sizes="32x32">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ToMateTo – Feedback zum Rätsel</title>
+<link rel="stylesheet" href="/static/common.css">
+<link rel="stylesheet" href="/static/site.css">
+<style>
+.top .sitebar{flex:1 1 320px}
+#content{display:grid;grid-template-columns:minmax(0,560px) minmax(260px,420px);gap:22px;justify-content:center;align-items:start}
+@media (max-width:900px){#content{grid-template-columns:minmax(0,1fr)}}
+#boardBox{display:flex;justify-content:center}
+.meta{display:flex;flex-wrap:wrap;gap:4px 12px;color:var(--muted);font-size:.9rem;margin:0 0 10px}
+.meta b{color:var(--paper)}
+#form{display:flex;flex-direction:column;gap:10px}
+#form textarea{min-height:170px;font:inherit;padding:10px;border-radius:8px;resize:vertical;width:100%;box-sizing:border-box}
+#form .row{display:flex;flex-wrap:wrap;gap:8px}
+#sent{display:none}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header class="top"><div class="sitebar" id="siteBar"></div></header>
+  <div class="error" id="error" role="alert"></div>
+
+  <section class="panel" id="needLogin" hidden>
+    <h2>Feedback zum Rätsel</h2>
+    <p>Dafür brauchst du einen Namen – als Gast oder mit Konto.</p>
+    <a class="btn primary" id="loginLink" href="/account">Als Gast spielen oder anmelden</a>
+  </section>
+
+  <div id="content" hidden>
+    <div id="boardBox">
+      <div class="board-box"><div class="board" id="board" role="grid" aria-label="Spielbrett"></div></div>
+    </div>
+    <section class="panel">
+      <h2>Feedback zum Rätsel</h2>
+      <div class="meta" id="meta"></div>
+      <form id="form">
+        <label for="text">Was stimmt bei diesem Rätsel nicht? Beschreibe den Fehler so genau wie möglich (zum Beispiel: falsche Lösung, mehrere gute Züge, unfaire Stellung).</label>
+        <textarea id="text" maxlength="1800" required></textarea>
+        <div class="row">
+          <button type="submit" class="btn primary" id="send">Abschicken</button>
+          <a class="btn" href="/puzzles">Zurück zu den Rätseln</a>
+        </div>
+      </form>
+    </section>
+  </div>
+</div>
+
+<script src="/static/config.js"></script>
+<script src="/static/lang-en.js"></script>
+<script src="/static/i18n.js"></script>
+<script src="/static/pieces.js"></script>
+<script src="/static/pieceinfo.js"></script>
+<script src="/static/board.js"></script>
+<script src="/static/site.js"></script>
+<script>
+'use strict';
+const $ = id => document.getElementById(id);
+const id = +new URLSearchParams(location.search).get('puzzle') || 0;
+let puzzle = null;
+
+(async () => {
+  await Site.ready;
+  if (!Site.user){ $('loginLink').href = Site.loginUrl(); $('needLogin').hidden = false; return; }
+  if (!id){ location.href = '/puzzles'; return; }
+  try{
+    puzzle = await Site.request('/api/puzzles/' + id);
+  }catch(e){
+    $('error').textContent = e.message;
+    return;
+  }
+  $('content').hidden = false;
+  const board = VariantBoard({ board:$('board'), chooser:document.createElement('div'), chooserTitle:document.createElement('div'),
+                               choices:document.createElement('div'), info:null, onMove: () => {}, onSelect: () => {} });
+  const def = I18N.definition(puzzle.definition, '-');
+  board.show(def, puzzle.state, { last:puzzle.last, mine:null });
+  board.setFlipped(puzzle.color === 'b');
+  const meta = $('meta');
+  const add = (label, value) => { const s = Site.node('span', label + ' '); s.appendChild(Site.node('b', value)); meta.appendChild(s); };
+  add(t('Rätsel') + ' #', String(id));
+  add(t('Spiel:'), I18N.gameName(puzzle.game));
+  add(t('Schwierigkeit:'), t(puzzle.level_name));
+})();
+
+$('form').addEventListener('submit', async event => {
+  event.preventDefault();
+  $('send').disabled = true;
+  $('error').textContent = '';
+  // der Betreiber liest Deutsch
+  const head = 'R\u00e4tsel #' + id + ' · ' + puzzle.game + ' · ' + puzzle.level_name + ' · ' +
+    (puzzle.kind === 'material' ? 'Material' : 'Matt in ' + puzzle.mate_in);
+  try{
+    await Site.request('/api/feedback', { kind:'puzzle', text: head + '\n\n' + $('text').value.trim(), page:'/puzzles?id=' + id });
+    location.href = '/puzzles';
+  }catch(e){
+    $('error').textContent = e.message;
+    $('send').disabled = false;
+  }
+});
+</script>
+</body>
+</html>

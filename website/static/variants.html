@@ -11,36 +11,53 @@
 @media (max-width:700px){.page-head .lead{display:none}.page-head{margin-bottom:8px}.page-title{font-size:1.4rem}}
 .page-head{margin:0 0 18px}
 .page-title{font-size:1.9rem;margin:0 0 6px;letter-spacing:-.01em}
-.lead{margin:0;color:var(--muted);font-size:1.05rem;line-height:1.5;max-width:70ch}
+.lead{margin:0;color:var(--muted);font-size:1.05rem;line-height:1.5}
 .layout{display:flex;flex-wrap:wrap;gap:22px;align-items:flex-start}
-.play-actions{display:flex;flex-direction:column;gap:10px;margin:14px 0 0}
-.btn.big{display:block;text-align:center;font-size:1.2rem;padding:15px 18px;border-radius:10px}
-.tryout{width:0;min-width:100%;margin-top:12px}
-#types{max-height:260px;overflow:auto}
+/* feste Spalten: beim Wechseln des Spiels springt nichts */
+.board-side{display:flex;flex-direction:column;gap:10px}
+.board-side > *:not(.board-box){width:0;min-width:100%}
 aside{flex:1 1 300px;min-width:min(100%,280px);max-width:460px;display:flex;flex-direction:column;gap:16px}
 
-#games{display:flex;flex-direction:column;gap:6px;max-height:min(46vh,380px);overflow:auto;margin:0;padding:0 2px 0 0;list-style:none}
+#games{display:flex;flex-direction:column;gap:6px;height:min(40vh,330px);overflow:auto;margin:0;padding:0 2px 0 0;list-style:none}
 #games button{
   width:100%;text-align:left;cursor:pointer;background:transparent;color:var(--paper);
   border:1px solid var(--line);border-radius:8px;padding:8px 10px;
 }
-#games button[aria-pressed="true"]{border-color:var(--gold);background:rgba(245,208,66,.14)}
+#games button[aria-pressed="true"]{border-color:var(--gold);background:rgba(240,180,76,.14)}
 #games .meta{display:flex;align-items:center;flex-wrap:wrap;gap:2px;color:var(--muted);font-size:.85rem}
 #games .meta .icon{width:22px;height:22px}
 #search{width:100%;margin-bottom:8px}
-#limits{font-size:.92rem;color:var(--muted);margin:8px 0}
+#limits{font-size:.85rem;color:var(--muted);margin:8px 0}
 
-#status{background:var(--panel);border-radius:8px;padding:12px 14px;font-size:1.05rem}
+#status{background:var(--panel);border:1px solid var(--panel-line);border-radius:10px;padding:10px 14px;font-size:1.05rem;min-height:1.5em}
 #status.over{background:var(--tomato);color:#fff}
+#status.over.won{background:#d9a900;color:#1a1613}
+/* ohne Anmeldung laesst sich nicht ziehen: ganz in Rot, sonst wirkt die Seite kaputt */
+#status.need{background:var(--tomato) !important;border-color:#a93826 !important;color:#fff;font-weight:700}
+#status.need.flash{animation:need-flash .45s ease 2}
+@keyframes need-flash{50%{transform:scale(1.04);filter:brightness(1.3)}}
+.controls{display:flex;flex-wrap:wrap;gap:8px}
 
-#types{display:flex;flex-direction:column;gap:6px;margin:0;padding:0;list-style:none}
+.setup{display:grid;grid-template-columns:1fr 1fr;gap:10px 12px;margin-top:6px}
+.setup label.field select{width:100%}
+.setup .wide{grid-column:1 / -1}
+.setup .check{display:flex;gap:8px;align-items:flex-start;font-size:.95rem;margin:0}
+.setup .check input{margin-top:4px}
+.setup .blind-toggle{display:flex;gap:8px;align-items:flex-start;font-size:.95rem}
+.setup .hint{margin:0}
+#start{width:100%;font-size:1.1rem;padding:12px}
+.game-actions{display:flex;flex-wrap:wrap;gap:8px;margin-top:12px}
+
+#types{display:flex;flex-direction:column;gap:6px;margin:0;padding:0;list-style:none;max-height:300px;overflow:auto}
 #types li{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
 #types .badge{font-size:.75rem;border:1px solid var(--line);border-radius:999px;padding:1px 8px;color:var(--muted)}
 .training{font:700 .74rem system-ui,sans-serif;border-radius:999px;padding:1px 8px;margin-left:6px;border:1px solid var(--line);color:var(--muted);white-space:nowrap}
 .training.yes{border-color:#3ecf8e;color:#3ecf8e}
-.opponent-state{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:0 0 12px;color:var(--muted);font-size:.95rem}
+.opponent-state{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:0 0 10px;color:var(--muted);font-size:.92rem}
 .opponent-state .training{margin-left:0}
-#history{max-height:150px;overflow:auto;font:.9rem/1.7 ui-monospace,Menlo,Consolas,monospace;color:var(--muted)}
+#history{max-height:180px;overflow:auto;font:.9rem/1.7 ui-monospace,Menlo,Consolas,monospace;color:var(--muted)}
+.badges{display:inline-flex;gap:6px;margin-left:8px;vertical-align:middle}
+.badges span{font:700 .72rem system-ui,sans-serif;border:1px solid var(--gold);color:var(--gold);border-radius:999px;padding:1px 8px}
 </style>
 </head>
 <body>
@@ -50,68 +67,97 @@ aside{flex:1 1 300px;min-width:min(100%,280px);max-width:460px;display:flex;flex
   </header>
 
   <div class="page-head">
-    <h2 class="page-title">Gegen die Engine</h2>
-    <p class="lead">Such dir ein Spiel aus – Standardschach oder eines von anderen – und tritt gegen den Computer an. Der übt jedes Spiel selbst.</p>
+    <h2 class="page-title" id="pageTitle">Gegen die Engine</h2>
+    <p class="lead" id="lead">Such dir ein Spiel aus, wähl Farbe und Stärke – und zieh einfach los. Der Computer übt jedes Spiel selbst.</p>
   </div>
 
   <div class="layout">
-    <div class="board-side" id="boardSide" hidden>
+    <div class="board-side" id="boardSide">
       <div class="board-box">
         <div class="board" id="board" role="grid" aria-label="Spielbrett"></div>
         <div id="chooser" role="dialog" aria-label="Zug wählen" hidden>
           <div class="box"><div id="chooserTitle"></div><div class="choices" id="choices"></div></div>
         </div>
       </div>
+      <div id="review"></div>
+      <div id="status" aria-live="polite"></div>
+      <p class="expiry" id="expiry" hidden></p>
+      <div class="controls">
+        <button type="button" class="btn" id="undo">Zug zurück</button>
+        <button type="button" class="btn" id="resign">Aufgeben</button>
+        <button type="button" class="btn" id="restart">Neu beginnen</button>
+        <button type="button" class="btn" id="again">Neue Partie</button>
+        <button type="button" class="btn small" id="flip">Brett drehen</button>
+      </div>
+      <div class="panel wait" id="waitBox" aria-live="polite" hidden></div>
       <section class="rate-card" id="ratingPanel" hidden>
         <h2>Bewertung</h2>
         <p class="score" id="ratingScore"></p>
         <div id="ratingStars"></div>
-        <p class="hint"><a href="/top" style="color:inherit">Zur Bestenliste „Schach 2.0“</a></p>
+        <p class="hint"><a href="/top" style="color:inherit">Zur Spiele-Rangliste „Schach 2.0“</a></p>
       </section>
-      <div class="tryout">
-        <div id="status" aria-live="polite"></div>
-        <div class="row" style="margin-top:10px">
-          <button type="button" class="btn small" id="restart">Neu beginnen</button>
-          <button type="button" class="btn small" id="undo">Zug zurück</button>
-          <button type="button" class="btn small" id="flip">Brett drehen</button>
-        </div>
-        <p class="hint">Hier probierst du das Spiel allein aus: beide Farben an diesem Gerät, ohne Wertung. Klicke auf eine Figur, um ihre legalen Züge zu sehen.
-          <br><b>Rot</b>: Schlaglinien der Figur (eigene Figuren halten sie nicht auf) · ● dorthin darf sie jetzt ziehen · ◯ das kann sie jetzt schlagen · ◆ Rochade / en passant · gestrichelt: so weit käme eine Figur, deren Seite nicht am Zug ist<span class="legend-ext" hidden></span></p>
-      </div>
+      <p class="hint" id="legend"><span>● Zielfeld · rot = schlagbar</span><span class="legend-ext" hidden></span></p>
       <section class="piece-info" id="pieceInfo" aria-live="polite"></section>
     </div>
 
     <aside>
-      <section class="panel">
+      <section class="panel desk-only">
         <h2>Spiel wählen</h2>
-        <input type="text" id="search" placeholder="Spiel oder Ersteller suchen" aria-label="Spiele durchsuchen">
+        <input type="search" id="search" placeholder="Spiel oder Ersteller suchen" aria-label="Spiele durchsuchen">
         <ul id="games"></ul>
         <p id="limits"></p>
-        <a class="btn small" href="/editor">Eigenes Spiel erstellen</a>
       </section>
 
-      <div id="playPanel" class="panel" hidden>
-        <h2 id="gameTitle"></h2>
+      <section class="panel" id="playPanel">
+        <h2><span id="gameTitle">…</span><span class="badges" id="badges"></span></h2>
+        <div class="setup mob-only"><label class="field wide">Spielart
+          <select id="gameSelect" aria-label="Spielart"></select>
+        </label></div>
         <p class="opponent-state" id="opponentState"></p>
-        <a class="info-button" id="infoLink" href="/info" hidden><span class="mark" aria-hidden="true">✦</span><span><strong>Figuren entdecken</strong><small>Wie stark ist jede Figur? Wohin zieht sie am liebsten? Das hat der Computer gelernt – lies es vor deiner ersten Partie.</small></span></a>
-        <p class="hint" id="infoMissing" hidden>„Figuren entdecken“ gibt es, sobald der Computer dieses Spiel geübt hat.</p>
-        <div class="play-actions">
-          <a class="btn primary big" id="computerLink" href="/computer">Gegen die Engine spielen</a>
-          <a class="btn" id="inviteLink" href="/lobby">Gegen einen Mitspieler</a>
+        <a class="info-button" id="infoLink" href="/info" hidden><span class="mark" aria-hidden="true">✦</span><span><strong><span class="desk-only">Figuren entdecken</span><span class="mob-only">Spiel-Tipps</span></strong><small>Wie stark ist jede Figur? Wohin zieht sie am liebsten? Das hat der Computer gelernt – lies es vor deiner ersten Partie.</small></span></a>
+
+        <!-- gegen die Engine: Farbe, Staerke, 960, Blind -->
+        <div class="setup" id="setup">
+          <label class="field">Deine Farbe
+            <select id="color"><option value="w">Weiß</option><option value="b">Schwarz</option><option value="r">Zufall</option></select>
+          </label>
+          <label class="field" id="levelLabel">Spielstärke
+            <select id="level"></select>
+          </label>
+          <p class="hint wide" id="levelHint"></p>
+          <label class="check wide"><input type="checkbox" id="chess960"> <span>960: gemischte Grundaufstellung (ohne Rochade)</span></label>
+          <div class="wide" id="blindBox"></div>
+          <button type="button" class="btn primary wide" id="start">Partie starten</button>
+          <style>#startHint.need-login,#statusNeed{font-weight:700;color:#fff;background:linear-gradient(180deg,#f25a57,#e5383b);border-radius:10px;padding:12px 14px;text-align:center}#startHint:empty{display:none}</style>
+          <p class="hint wide" id="startHint"></p>
+          <p class="hint wide" id="otherGame" hidden></p>
         </div>
-        <div class="row" style="margin-top:12px">
+
+        <!-- Standardschach hat eine eigene, staerkere Engine -->
+        <div id="chessBox" hidden>
+          <p class="hint">Standardschach spielst du gegen unsere stärkste Engine – mit Elo-Stufen, 960 und Blind-Modus.</p>
+          <a class="btn primary" href="/chess">Schach gegen die Engine</a>
+        </div>
+
+        <!-- lokal: ein Brett fuer zwei -->
+        <div class="setup" id="localSetup" hidden>
+          <label class="check wide"><input type="checkbox" id="local960"> <span>960: gemischte Grundaufstellung (ohne Rochade)</span></label>
+          <p class="hint wide desk-only">Weiß sitzt unten, Schwarz gegenüber – die schwarzen Figuren sind zu Schwarz gedreht. Beide ziehen an diesem Gerät, ohne Wertung.</p>
+        </div>
+
+        <div class="game-actions">
           <a class="btn small" id="copy" href="/editor">Als Vorlage bearbeiten</a>
           <button type="button" class="btn small" id="remove" hidden>Mein Spiel löschen</button>
         </div>
-      </div>
-
-      <section class="panel" id="typesPanel" hidden>
-        <h2>Figuren</h2>
-        <ul id="types"></ul>
       </section>
-      <section class="panel" id="historyPanel" hidden>
+
+      <section class="panel" id="historyPanel">
         <h2>Züge</h2>
         <div id="history"></div>
+      </section>
+      <section class="panel desk-only" id="typesPanel">
+        <h2>Figuren</h2>
+        <ul id="types"></ul>
       </section>
       <div class="error" id="error" role="alert"></div>
     </aside>
@@ -124,80 +170,102 @@ aside{flex:1 1 300px;min-width:min(100%,280px);max-width:460px;display:flex;flex
 <script src="/static/pieces.js"></script>
 <script src="/static/pieceinfo.js"></script>
 <script src="/static/board.js"></script>
+<script src="/static/review.js"></script>
+<script src="/static/waitlist.js"></script>
 <script src="/static/site.js"></script>
 <script src="/static/levy.js"></script>
 <script>
 'use strict';
 const $ = id => document.getElementById(id);
+// Eine Seite fuer zwei Arten zu spielen: gegen die Engine (/play) und zu zweit an einem Geraet (/local)
+const LOCAL = location.pathname === '/local';
+const params = new URLSearchParams(location.search);
 
 const play = {
-  list: [], id: null, def: null,
-  history: [],   // { move:[von,nach,umwandlung,art], text }
-  state: null, busy: false,
+  list: [], id: null, variant: null, def: null,
+  history: [],   // lokal: { move:[von,nach,umwandlung,art], text }
+  state: null, busy: false, seed: null,
   generation: 0  // verwirft Antworten, die zu einem alten Spiel gehoeren
 };
+let game = null;        // Partie gegen die Engine im gewaehlten Spiel (laufend oder gerade beendet)
+let running = null;     // die laufende Partie gegen die Engine, egal in welchem Spiel
+let busy = false, thinking = false, pausedForCompute = false, retryTimer = null;
+let lastAnswer = null;  // Suchtiefe des letzten Computerzugs
+let levels = [], levelsOffered = true, blindOn = false;
 
 const board = VariantBoard({
   board:$('board'), chooser:$('chooser'), chooserTitle:$('chooserTitle'), choices:$('choices'),
   info:$('pieceInfo'),
   onMove: move => {
-    if (play.busy) return;
-    load([...play.history, { move: move.slice(0, 4), text: board.describe(move) }]);
+    if (LOCAL) localMove(move);
+    else if (game && game.status === 'active') act('move', { move: move.slice(0, 4), ply: game.ply });
+    else startGame(move.slice(0, 4));   // der erste Zug startet die Partie
   },
   onSelect: () => renderStatus()
 });
+const blind = LOCAL ? null : Site.blindToggle($('blindBox'), on => {
+  blindOn = on;
+  board.setBlind(on);
+  renderHistory();
+});
+const url = action => '/api/variant-engine/' + game.id + '/' + action;
+const review = GameReview({
+  bar:$('review'),
+  load: ply => Site.request(url('at/' + ply)),
+  show: past => board.show(game.definition, past.state,
+                           { last: past.last, mine: blindOn && game.status === 'active' ? game.color : null }),
+  live: () => showBoard()
+});
+const computersTurn = () => !LOCAL && game && game.status === 'active' && game.state.turn !== game.color;
 
 /* ---------------- Spieleliste ---------------- */
+const SMALL = matchMedia('(max-width: 760px)').matches;   // Handy: kuerzere Texte, Tipps-Knopf unter dem Brett
+if (SMALL) $("boardSide").insertBefore($("infoLink"), $("review"));
+
 function renderGames(){
   const ul = $('games');
   const wanted = $('search').value.trim().toLowerCase();
+  const keep = ul.scrollTop;   // neu zeichnen, ohne dass die Liste springt
   ul.textContent = '';
   for (const g of play.list){
     if (wanted && !(g.name + ' ' + g.owner).toLowerCase().includes(wanted)) continue;
     const li = Site.node('li');
     const b = Site.node('button');
     b.type = 'button';
+    b.dataset.game = g.id;
     b.setAttribute('aria-pressed', g.id === play.id);
     const title = Site.node('div', (g.builtin ? I18N.gameName(g.name) + ' – Original'
       : g.name + (g.original ? ' – Original' : g.mine ? ' ' + t('(von dir)') : g.owner ? ' – ' + t('von {owner}', { owner:g.owner }) : '')));
+    if (!LOCAL && running && running.variant_id === g.id) title.appendChild(Site.node('span', t('läuft'), 'training yes'));
     const meta = Site.node('div', undefined, 'meta');
     meta.appendChild(Site.node('span', g.width + '×' + g.height + ' · ' +
       (g.rating && g.rating.votes ? Site.scoreText(g.rating) + ' · ' : '')));
     if (!g.builtin && g.training) title.appendChild(trainingBadge(g.training));
     for (const p of g.pieces.slice(0, 12)){
       const icon = Site.node('span', undefined, 'icon');
-      icon.title = g.builtin ? t(p.name) : p.name; icon.innerHTML = pieceSVG(p.image, 'w');
+      icon.title = I18N.pieceName(p.name); icon.innerHTML = pieceSVG(p.image, 'w');
       meta.appendChild(icon);
     }
     b.append(title, meta);
-    b.addEventListener('click', () => open(g.id));
+    b.addEventListener('click', () => { if (g.id !== play.id) open(g.id); });
     li.appendChild(b);
     ul.appendChild(li);
   }
   if (!ul.children.length) ul.appendChild(Site.node('li', t('Nichts gefunden.'), 'hint'));
+  ul.scrollTop = keep;
+  const pick = $('gameSelect');   // Handy: Spielart als Auswahlfeld im Spiel-Block
+  pick.textContent = '';
+  for (const g of play.list){
+    const option = Site.node('option', g.builtin ? I18N.gameName(g.name) : g.name + (g.mine ? ' ' + t('(von dir)') : ''));
+    option.value = g.id;
+    option.selected = g.id === play.id;
+    pick.appendChild(option);
+  }
 }
 
-// Trainiert (Self-Play in diesem Spiel) oder noch nicht
 function trainingBadge(training){
   return Site.node('span', training.trained ? t('Trainiert') : t('Untrainiert'),
                    'training' + (training.trained ? ' yes' : ''));
-}
-
-function renderOpponent(variant){
-  const box = $('opponentState'), training = variant.training || { trained:false, rounds:0 };
-  box.textContent = '';
-  if (variant.builtin){
-    box.hidden = true;
-  } else {
-    box.hidden = false;
-    box.append(trainingBadge(training), Site.node('span', training.trained
-      ? t('Der Computer hat dieses Spiel {rounds} Runden gegen sich selbst geübt.', { rounds:training.rounds })
-      : t('Der Computer spielt dieses Spiel sofort, nach den Spielregeln.')));
-  }
-  $('infoLink').hidden = !training.insights;
-  $('infoMissing').hidden = variant.builtin || !!training.insights;
-  $('infoLink').href = '/info?game=' + variant.id;
-  $('gameTitle').textContent = variant.builtin ? I18N.gameName(variant.name) : variant.name;
 }
 
 async function loadList(){
@@ -210,40 +278,192 @@ async function loadList(){
   renderGames();
 }
 
+/* ---------------- ein Spiel oeffnen ---------------- */
 async function open(id){
   const generation = ++play.generation;
   $('error').textContent = '';
+  // sofort markieren - die Liste bleibt, wo sie ist
+  play.id = id;
+  renderGames();
   try{
-    const variant = await Site.request('/api/variants/' + id);
-    const state = await Site.request('/api/variants/' + id + '/state', { moves: [] });
+    const [variant, state] = await Promise.all([
+      Site.request('/api/variants/' + id),
+      Site.request('/api/variants/' + id + '/state', stateBody([]))]);
+    const builtin = variant.builtin;
+    const info = !LOCAL && !builtin ? await Site.request('/api/variant-engine/info/' + id).catch(() => null) : null;
     if (generation !== play.generation) return;
-    const def = I18N.definition(variant.definition, variant.builtin ? 'Standardschach' : '-');
-    Object.assign(play, { id, def, history: [], state, busy: false });
-    history.replaceState(null, '', '/play?id=' + id);
+    const def = I18N.definition(state.definition || variant.definition, builtin ? 'Standardschach' : '-');
+    Object.assign(play, { id, variant, def, history: [], state, busy: false });
+    history.replaceState(null, '', (LOCAL ? '/local' : '/play') + '?id=' + id);
+    game = !LOCAL && running && running.variant_id === id ? running : null;
+    if (info){
+      $('opponentState').dataset.engine = I18N.server(info.engine.label);
+      if (info.levels && !levels.length) fillLevels(info.levels);
+      levelsOffered = !!info.levels;
+    }
     $('copy').href = '/editor?from=' + id;
-    $('inviteLink').href = '/lobby?game=' + id;
-    // Standardschach hat seine eigene, staerkere Engine.
-    $('computerLink').href = variant.builtin ? '/chess' : '/computer?game=' + id;
     $('remove').hidden = !variant.mine || variant.original;
-    renderOpponent(variant);
     $('remove').dataset.armed = '';
     $('remove').textContent = t('Mein Spiel löschen');
-    for (const el of ['boardSide', 'playPanel', 'typesPanel', 'historyPanel']) $(el).hidden = false;
+    renderPanel();
     renderRating(id, variant.rating);
-    renderGames();
     renderTypes();
-    board.setFlipped(false);
-    showState();
+    board.setFlipped(!LOCAL && (game ? game.color === 'b' : $('color').value === 'b'));
+    review.update(game ? game.ply : 0);
+    showBoard();
+    render();
+    if (game) think();
   }catch(e){
     if (generation === play.generation) $('error').textContent = e.message;
   }
+}
+
+// Lokal mit 960: dieselbe Zahl ergibt dieselbe gemischte Aufstellung
+function stateBody(moves){
+  return LOCAL && play.seed !== null ? { moves, chess960: play.seed } : { moves };
+}
+
+function renderPanel(){
+  const variant = play.variant;
+  if (!variant) return;
+  const name = variant.name || variant.definition.name;
+  $('gameTitle').textContent = variant.builtin ? I18N.gameName(name) : name;
+  const badges = $('badges');
+  badges.textContent = '';
+  const def = game ? game.definition : play.def;
+  if (def && def.chess960) badges.appendChild(Site.node('span', '960'));
+  if (blindOn && !LOCAL && game) badges.appendChild(Site.node('span', t('Blind')));
+  const box = $('opponentState'), training = variant.training || { trained:false, rounds:0 };
+  box.textContent = '';
+  box.hidden = variant.builtin || LOCAL;
+  if (!box.hidden){
+    box.append(trainingBadge(training), Site.node('span', training.trained
+      ? t('Der Computer hat dieses Spiel {rounds} Runden gegen sich selbst geübt.', { rounds:training.rounds })
+      : t('Der Computer spielt dieses Spiel sofort, nach den Spielregeln.')));
+  }
+  $('infoLink').hidden = !training.insights;
+  $('infoLink').href = '/info?game=' + variant.id;
+  const engine = !LOCAL && !variant.builtin;
+  $('chessBox').hidden = LOCAL || !variant.builtin;
+  $('localSetup').hidden = !LOCAL;
+  // Einstellungen nur vor der Partie
+  $('setup').hidden = !engine || !!(game && game.status === 'active');
+  $('levelLabel').hidden = $('levelHint').hidden = !levelsOffered;
+  const other = running && running.variant_id !== play.id ? running : null;
+  $('otherGame').hidden = !other;
+  if (other){
+    $('otherGame').textContent = '';
+    const link = Site.node('a', other.game);
+    link.href = '/play?id=' + other.variant_id;
+    $('otherGame').append(t('Du hast schon eine laufende Partie in') + ' ', link, t('. Eine neue ersetzt sie.'));
+  }
+  $('startHint').classList.toggle('need-login', !Site.user);
+  $('startHint').textContent = !Site.user ? t('Zum Spielen gegen die Engine brauchst du ein Konto – ein Gastname genügt.')
+    : canMoveFirst() && !SMALL ? t('Oder zieh einfach – mit deinem ersten Zug geht es los.') : '';
+}
+
+// Darf man vor dem Start schon ziehen? (Weiss, ohne 960: die Aufstellung steht schon fest)
+const canMoveFirst = () => !LOCAL && !!Site.user && $('color').value === 'w' && !$('chess960').checked &&
+  play.variant && !play.variant.builtin;
+
+/* ---------------- Brett ---------------- */
+function showBoard(){
+  if (!play.def) return;
+  if (!LOCAL && game){
+    board.show(game.definition, game.state, { last: game.last, mine: game.status === 'active' ? game.color : null });
+    return;
+  }
+  const last = play.history.length ? play.history[play.history.length - 1].move : null;
+  board.show(play.def, play.state, { last, mine: LOCAL ? 'both' : canMoveFirst() ? 'w' : null });
+}
+
+function render(){
+  const active = !!game && game.status === 'active';
+  $('undo').hidden = LOCAL ? false : !active;
+  $('undo').disabled = LOCAL ? play.busy || !play.history.length : busy || !(game && game.can_undo);
+  $('resign').hidden = LOCAL || !active;
+  $('resign').disabled = busy;
+  $('restart').hidden = !LOCAL;
+  $('again').hidden = LOCAL || !game || active;
+  $('flip').hidden = LOCAL;
+  $('start').disabled = busy || !play.variant;
+  $('review').hidden = LOCAL || !game;
+  renderPanel();
+  renderHistory();
+  renderStatus();
+  renderGames();
+  Levy.turn(active && !busy && game.state.turn === game.color ? 'computer:' + game.id + ':' + game.ply : null);
+}
+
+function renderStatus(){
+  const element = $('status');
+  let text = '', className = '';
+  if (LOCAL || !game){
+    const state = play.state;
+    if (!state) return;
+    const side = state.turn === 'w' ? t('Weiß') : t('Schwarz');
+    const winner = state.turn === 'w' ? t('Schwarz') : t('Weiß');
+    if (state.status === 'checkmate') text = t('Schachmatt – {winner} gewinnt!', { winner });
+    else if (state.status === 'stalemate') text = t('Patt – {side} hat keinen Zug. Unentschieden.', { side });
+    else if (state.status === 'no_pieces') text = t('{side} hat keine Figuren mehr – {winner} gewinnt!', { side, winner });
+    else if (!LOCAL){
+      text = play.variant && play.variant.builtin ? t('Standardschach spielst du auf der Schachseite.')
+        : canMoveFirst() ? (SMALL ? t('Dein erster Zug startet die Partie.') : t('Zieh los – mit deinem ersten Zug beginnt die Partie.'))
+        : !Site.user ? t('Zum Ziehen musst du dich anmelden.') : '';
+    } else {
+      text = (state.check ? t('Schach!') + ' ' : '') + t('{side} ist am Zug.', { side });
+      const chosen = board.selection();
+      if (chosen && chosen.own) text += ' ' + chosen.name + ': ' + (!chosen.targetCount ? t('kein legaler Zug.')
+        : chosen.targetCount === 1 ? t('1 Zielfeld.') : t('{n} Zielfelder.', { n:chosen.targetCount }));
+    }
+    if (state.status !== 'ongoing') className = 'over';
+    else if (text === t('Zum Ziehen musst du dich anmelden.')) className = 'need';
+  } else if (game.status !== 'active'){
+    const outcome = game.status === 'expired' ? t('Partie wegen Inaktivität beendet.') :
+      game.status !== 'finished' ? t('Partie beendet.') :
+      !game.winner ? t('Remis') : game.winner === game.color ? t('Du hast gewonnen!') : t('Der Computer hat gewonnen.');
+    text = outcome + (game.status === 'finished' ? ' (' + Site.reason(game.reason) + ')' : '') +
+      (game.rated && game.delta !== null && game.delta !== undefined ? ' ' + t('Elo {change}', { change:(game.delta >= 0 ? '+' : '') + game.delta }) : '');
+    className = 'over' + (game.winner === game.color ? ' won' : '');
+  } else if (pausedForCompute){
+    text = t('⏸ Die Rechenleistung ist gerade nicht verfügbar. Die Partie ist pausiert und läuft nicht ab – es geht automatisch weiter.');
+  } else if (thinking){
+    text = t('Der Computer denkt …');
+  } else if (game.state.turn !== game.color){
+    text = t('Der Computer ist am Zug.');
+  } else {
+    text = (game.state.check ? t('Schach!') + ' ' : '') + t('Du bist am Zug.');
+    const chosen = board.selection();
+    if (chosen && chosen.own && chosen.color === game.color)
+      text += ' ' + chosen.name + ': ' + (!chosen.targetCount ? t('kein legaler Zug.') : chosen.targetCount === 1
+        ? t('1 Zielfeld.') : t('{n} Zielfelder.', { n:chosen.targetCount }));
+    if (lastAnswer && (!game.level || game.level === 'stark')) text += ' ' + t('(Computer: Suchtiefe {depth})', { depth:lastAnswer.depth });
+  }
+  element.textContent = text;
+  element.className = className;
+}
+
+function renderHistory(){
+  const box = $('history');
+  if (!LOCAL && game){
+    if (!game.history.length){ box.textContent = t('Noch keine Züge.'); return; }
+    // Blind: die Zuege des Computers bleiben verborgen, solange die Partie laeuft
+    const secret = k => blindOn && game.status === 'active' && (k % 2 === 0 ? 'w' : 'b') !== game.color;
+    clickableMoves(box, game.history.map((entry, k) => secret(k) ? '?' : I18N.moveText(entry, game.game)), review);
+    return;
+  }
+  box.textContent = play.history.length ? '' : t('Noch keine Züge.');
+  for (let i = 0; i < play.history.length; i += 2)
+    box.appendChild(Site.node('div', (i / 2 + 1) + '. ' + play.history[i].text + '   ' + (play.history[i + 1] ? play.history[i + 1].text : '')));
+  box.scrollTop = box.scrollHeight;
 }
 
 /* ---------------- Bewertung ---------------- */
 function renderRating(id, rating){
   $('ratingPanel').hidden = !rating;
   if (!rating) return;
-  $('ratingScore').textContent = Site.scoreText(rating);
+  // "noch keine Stimme" braucht keine eigene Zeile - nur ein echter Schnitt wird gezeigt
+  $('ratingScore').textContent = rating.votes ? Site.scoreText(rating) : '';
   $('ratingStars').textContent = '';
   $('ratingStars').appendChild(Site.ratingBox(id, rating, updated => {
     const entry = play.list.find(g => g.id === id);
@@ -251,46 +471,6 @@ function renderRating(id, rating){
     if (play.id === id) renderRating(id, updated);
     renderGames();
   }));
-}
-
-/* ---------------- Brett ---------------- */
-function showState(){
-  const last = play.history.length ? play.history[play.history.length - 1].move : null;
-  board.show(play.def, play.state, { last, mine: 'both' });
-  renderHistory();
-  $('undo').disabled = play.busy || !play.history.length;
-}
-
-function renderStatus(){
-  const { state } = play;
-  if (!state) return;
-  const side = state.turn === 'w' ? t('Weiß') : t('Schwarz');
-  const winner = state.turn === 'w' ? t('Schwarz') : t('Weiß');
-  let text;
-  if (state.status === 'checkmate') text = t('Schachmatt – {winner} gewinnt!', { winner });
-  else if (state.status === 'stalemate') text = t('Patt – {side} hat keinen Zug. Unentschieden.', { side });
-  else if (state.status === 'no_pieces') text = t('{side} hat keine Figuren mehr – {winner} gewinnt!', { side, winner });
-  else {
-    text = (state.check ? t('Schach!') + ' ' : '') + t('{side} ist am Zug.', { side });
-    const chosen = board.selection();
-    if (chosen){
-      if (chosen.own) text += ' ' + chosen.name + ': ' + (!chosen.targetCount ? t('kein legaler Zug.') : chosen.targetCount === 1
-        ? t('1 Zielfeld.') : t('{n} Zielfelder.', { n:chosen.targetCount }));
-      else text += ' ' + t('{piece} ist nicht am Zug – gestrichelt: ihre Reichweite.', { piece:chosen.name });
-    }
-  }
-  const el = $('status');
-  el.textContent = text;
-  el.className = state.status === 'ongoing' ? '' : 'over';
-}
-
-function renderHistory(){
-  const box = $('history');
-  box.textContent = play.history.length ? '' : t('Noch keine Züge.');
-  for (let i = 0; i < play.history.length; i += 2){
-    box.appendChild(Site.node('div', (i / 2 + 1) + '. ' + play.history[i].text + '   ' + (play.history[i + 1] ? play.history[i + 1].text : '')));
-  }
-  box.scrollTop = box.scrollHeight;
 }
 
 /* ---------------- Figurenuebersicht ---------------- */
@@ -311,7 +491,6 @@ function renderTypes(){
                     [p.evolve, t('entwickelt sich → {piece}', { piece:into(p.evolve) })],
                     [p.blocks, t('sperrt Felder')], [p.wards, t('wehrt Felder ab')]];
     for (const [on, text] of badges) if (on) li.appendChild(Site.node('span', text, 'badge'));
-    // Zugbild und Regeln jeder Figur, auch wenn sie erst durch Verwandlung aufs Brett kommt
     const more = Site.node('details');
     more.style.flexBasis = '100%';
     more.append(Site.node('summary', t('Was kann diese Figur?')), PieceInfo.card(play.def, p));
@@ -321,28 +500,195 @@ function renderTypes(){
   }
 }
 
-async function load(history){
+/* ---------------- lokal: beide Seiten an einem Geraet ---------------- */
+function localMove(move){
+  if (play.busy) return;
+  load([...play.history, { move: move.slice(0, 4), text: board.describe(move) }]);
+}
+
+async function load(moves){
   const generation = ++play.generation;
   play.busy = true;
   $('error').textContent = '';
   try{
-    const state = await Site.request('/api/variants/' + play.id + '/state', { moves: history.map(h => h.move) });
+    const state = await Site.request('/api/variants/' + play.id + '/state', stateBody(moves.map(h => h.move)));
     if (generation !== play.generation) return;
-    Object.assign(play, { history, state });
+    if (state.definition) play.def = I18N.definition(state.definition, play.variant.builtin ? 'Standardschach' : '-');
+    Object.assign(play, { history: moves, state });
   }catch(e){
     if (generation !== play.generation) return;
     $('error').textContent = e.message;
   }
   play.busy = false;
-  showState();
+  showBoard();
+  render();
 }
 
-$('undo').addEventListener('click', () => load(play.history.slice(0, -1)));
-$('restart').addEventListener('click', () => load([]));
+/* ---------------- gegen die Engine ---------------- */
+async function act(action, body){
+  if (busy) return;
+  busy = true;
+  $('error').textContent = '';
+  try{
+    if (action !== 'move') lastAnswer = null;
+    show(await Site.request(url(action), body));
+  }catch(e){
+    $('error').textContent = e.message;
+    await resume();
+  }
+  busy = false;
+  render();
+  if (computersTurn() && !$('error').textContent) think();
+}
+
+async function think(){
+  if (busy || !computersTurn()) return;
+  busy = true;
+  thinking = true;
+  render();
+  try{
+    const answer = await Site.request(url('think'), { ply: game.ply });
+    pausedForCompute = false;
+    lastAnswer = answer;
+    show(answer);
+  }catch(e){
+    if (e.code === 'no_compute'){
+      // kein Rechner da: die Partie pausiert, wir fragen regelmaessig wieder nach
+      $('error').textContent = '';
+      pausedForCompute = true;
+      clearTimeout(retryTimer);
+      retryTimer = setTimeout(() => { retryTimer = null; think(); }, 8000);
+    } else{
+      $('error').textContent = e.message + ' – ' + t('„Neu laden“ versucht es noch einmal.');
+    }
+  }
+  thinking = false;
+  busy = false;
+  render();
+}
+
+function show(data){
+  const first = !game || game.id !== data.id;
+  const wasActive = !first && game.status === 'active';
+  game = data;
+  if (game.status === 'active') running = game;
+  else if (running && running.id === game.id) running = null;
+  if (first) board.setFlipped(game.color === 'b');
+  review.update(game.ply);
+  if (!review.viewing()) showBoard();
+  if (wasActive && game.status !== 'active')
+    Levy.gameOver({ key:'computer:' + game.id, finished:game.status === 'finished',
+                    winner:game.winner, color:game.color, reason:game.reason });
+  Site.refresh();
+}
+
+async function resume(){
+  try{
+    const data = await Site.request('/api/variant-engine');
+    running = data.game && data.game.status === 'active' ? data.game : null;
+    if (data.game && game && data.game.id === game.id) show(data.game);
+    return data.game;
+  }catch(e){
+    return null;
+  }
+}
+
+async function startGame(firstMove){
+  if (busy || LOCAL || !play.variant || play.variant.builtin) return;
+  if (!Site.user){
+    if (firstMove) $('error').textContent = t('Zum Ziehen musst du dich anmelden.');   // Zug ohne Anmeldung: Hinweis
+    else location.href = Site.loginUrl();
+    return;
+  }
+  busy = true;
+  $('error').textContent = '';
+  render();
+  try{
+    const created = await Site.request('/api/variant-engine', { variant_id: play.id, color: $('color').value,
+      level: $('level').value, chess960: $('chess960').checked });
+    lastAnswer = null;
+    show(created);
+    Levy.event('start');
+    busy = false;
+    const legal = firstMove && created.state.turn === created.color &&
+      created.state.legal.some(m => m.slice(0, 4).every((n, i) => n === firstMove[i]));
+    if (legal){ await act('move', { move:firstMove, ply:created.ply }); return; }
+  }catch(e){
+    if (e.code === 'full'){ $('error').textContent = ''; wait.join(); }
+    else $('error').textContent = e.message;
+    showBoard();
+  }
+  busy = false;
+  render();
+  think();
+}
+const wait = Waitlist({
+  box:$('waitBox'),
+  request: () => ({ kind:'variant', variant_id:play.id, color:$('color').value, level:$('level').value }),
+  onReady: () => startGame()
+});
+
+function showLevel(){
+  const chosen = levels.find(l => l.id === $('level').value);
+  $('levelHint').textContent = chosen ? t('Elo {elo}: gewertet wie ein Spieler – wer gewinnt, gewinnt Elo. „Zug zurück“ macht die Partie ungewertet.', { elo:chosen.elo }) : '';
+}
+function fillLevels(list){
+  levels = list.filter(l => l.elo);
+  const select = $('level');
+  select.textContent = '';
+  for (const l of levels)
+    select.appendChild(new Option(t('Stufe {n} – {name} (Elo {elo})', { n:l.id.slice(1), name:I18N.server(l.name), elo:l.elo }), l.id));
+  const rating = +params.get('rating') || (Site.user && !Site.user.guest ? Site.user.rating : 0);
+  let saved = ''; try{ saved = localStorage.getItem('tomateto.level2') || ''; }catch(e){ /* nur Komfort */ }
+  const nearest = rating && levels.length ? levels.reduce((a, b) => Math.abs(b.elo - rating) < Math.abs(a.elo - rating) ? b : a).id : 'l4';
+  select.value = levels.some(l => l.id === saved) && !params.get('rating') ? saved : nearest;
+  showLevel();
+}
+
+/* ---------------- Knoepfe ---------------- */
+$('level').addEventListener('change', () => { showLevel(); try{ localStorage.setItem('tomateto.level2', $('level').value); }catch(e){ /* nur Komfort */ } });
+for (const id of ['color', 'chess960']) $(id).addEventListener('change', () => {
+  if (game) return;
+  board.setFlipped($('color').value === 'b');
+  showBoard();
+  render();
+});
+$('start').addEventListener('click', () => startGame());
+// ohne Anmeldung tut das Brett beim Ziehen nichts: dann die rote Meldung ins Bild holen und aufblinken lassen
+$('board').addEventListener('click', () => {
+  const box = $('status');
+  if (!box.classList.contains('need')) return;
+  box.classList.remove('flash'); void box.offsetWidth; box.classList.add('flash');
+  box.scrollIntoView({ block:'nearest', behavior:'smooth' });
+});
+$('again').addEventListener('click', () => { game = null; review.update(0); board.setFlipped($('color').value === 'b'); showBoard(); render(); });
+$('undo').addEventListener('click', () => LOCAL ? load(play.history.slice(0, -1)) : act('undo', {}));
+$('restart').addEventListener('click', () => {
+  if (LOCAL && $('local960').checked) play.seed = Math.floor(Math.random() * 2 ** 31);
+  load([]);
+});
+$('local960').addEventListener('change', () => {
+  play.seed = $('local960').checked ? Math.floor(Math.random() * 2 ** 31) : null;
+  if (!$('local960').checked) play.def = I18N.definition(play.variant.definition, play.variant.builtin ? 'Standardschach' : '-');
+  load([]);
+});
+// Aufgeben erst beim zweiten Klick
+$('resign').addEventListener('click', () => {
+  const button = $('resign');
+  if (button.dataset.armed === '1'){
+    button.dataset.armed = '';
+    button.textContent = t('Aufgeben');
+    act('resign', {});
+    return;
+  }
+  button.dataset.armed = '1';
+  button.textContent = t('Wirklich aufgeben?');
+  setTimeout(() => { button.dataset.armed = ''; button.textContent = t('Aufgeben'); }, 4000);
+});
 $('flip').addEventListener('click', () => board.flip());
 $('search').addEventListener('input', renderGames);
-
-// Loeschen erst beim zweiten Klick.
+$('gameSelect').addEventListener('change', () => { const id = +$('gameSelect').value; if (id !== play.id) open(id); });
+// Loeschen erst beim zweiten Klick
 $('remove').addEventListener('click', async () => {
   const button = $('remove');
   if (button.dataset.armed !== '1'){
@@ -353,23 +699,46 @@ $('remove').addEventListener('click', async () => {
   }
   try{
     await Site.request('/api/variants/' + play.id + '/delete', {});
-    location.href = '/play';
+    location.href = LOCAL ? '/local' : '/play';
   }catch(e){ $('error').textContent = e.message; }
+});
+
+// Sichtbare Frist; ist sie um, sagt der Server, ob die Partie wirklich weg ist.
+Site.expiryClock($('expiry'), () => !LOCAL && game && game.status === 'active' && !busy ? game : null, async () => {
+  const asked = game;
+  const still = await resume();
+  if (game !== asked || busy){ render(); return; }
+  if (!still || still.id !== game.id){
+    game = { ...game, status:'expired', can_undo:false };
+    running = null;
+    if (!review.viewing()) board.show(game.definition, { ...game.state, legal:[], reach:[] }, { last: game.last, mine: null });
+    Site.refresh();
+  }
+  render();
 });
 
 (async function start(){
   await Site.ready;
+  if (LOCAL){
+    document.title = 'ToMateTo – ' + t('Lokal spielen');
+    $('pageTitle').textContent = t('Lokal spielen');
+    $('lead').textContent = t('Ein Brett für zwei am selben Tisch: Wähl ein Spiel und zieht abwechselnd an diesem Gerät.');
+    board.setFacing(true);
+  }
   try{
     await loadList();
+    if (!LOCAL && Site.user) await resume();
   }catch(e){
     $('error').textContent = e.message;
     return;
   }
-  const wanted = +new URLSearchParams(location.search).get('id');
-  // Standard ist das 10x10 - normales Schach ist Nebensache
-  const first = play.list.find(g => g.id === wanted) || play.list.find(g => g.name === '10x10 Chess') ||
-    play.list.find(g => !g.builtin) || play.list[0];
-  if (first) open(first.id);
+  // ?id= (neu) oder ?game= (alte Links auf /computer)
+  const wanted = +params.get('id') || +params.get('game');
+  const first = play.list.find(g => g.id === wanted) ||
+    (running && play.list.find(g => g.id === running.variant_id)) ||
+    play.list.find(g => g.name === '10x10 Chess') || play.list.find(g => !g.builtin) || play.list[0];
+  if (first) await open(first.id);
+  if (params.get('auto') === '1' && !game) startGame();
 })();
 </script>
 </body>

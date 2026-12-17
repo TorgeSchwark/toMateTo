@@ -27,7 +27,7 @@ aside{flex:1 1 320px;min-width:min(100%,280px);max-width:520px;display:flex;flex
   cursor:pointer;font-size:.92rem}
 .line .moves button:hover,.line .moves button:focus-visible{border-color:var(--gold)}
 .line .moves button[aria-pressed="true"]{background:var(--gold);color:#16130f;font-weight:700}
-.line.played{background:rgba(245,208,66,.08)}
+.line.played{background:rgba(227,154,88,.08)}
 #history{max-height:260px;overflow:auto;font:.9rem/1.8 ui-monospace,Menlo,Consolas,monospace;color:var(--muted)}
 #history .move-link.here{background:var(--gold);color:#16130f}
 #games a{display:block;color:var(--paper);text-decoration:none;padding:9px 6px;border-bottom:1px solid var(--line)}
@@ -296,7 +296,7 @@ document.addEventListener('keydown', event => {
 
 (async function start(){
   await Site.ready;
-  if (!Site.user){ location.href = Site.loginUrl(); return; }
+  if (!Site.user){ Site.loginNeeded(t('Die Analyse ist momentan einzelnen Konten vorbehalten. Melde dich an und versuche es erneut.')); return; }
   try{
     if (!source || !gameId){ await showList(); return; }
     game = await Site.request(base());

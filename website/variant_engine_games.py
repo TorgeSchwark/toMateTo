@@ -21,7 +21,8 @@ from matches import Matches
 from movegen import Movegen
 from rules import variant_outcome
 from storage import Storage
-from variant_engine import DEFAULT_LEVEL, LEVELS, VariantEngine
+from engine_levels import LADDER, normal
+from variant_engine import DEFAULT_LEVEL, GAME_LEVELS, LEVELS, VariantEngine, rules_key
 
 KIND_EN_PASSANT = 2
 KIND_EVOLVE = 4  # Verwandeln statt ziehen (Start = Ziel)
@@ -94,8 +95,16 @@ class VariantEngineGames(EngineGames):
                 "status": row["status"], "winner": row["winner"], "reason": row["reason"], "ply": row["ply"],
                 "history": [e["text"] for e in entries], "last": entries[-1]["move"] if entries else None,
                 "can_undo": active and human_moves > 0, "engine": game["engine"],
-                "level": game.get("level", "stark"), "level_name": LEVELS[game.get("level", "stark")],
+                "level": game.get("level", "stark"), "level_name": GAME_LEVELS[game.get("level", "stark")],
+                "engine_elo": self._engine_elo(game.get("level", "stark")), "rated": bool(row["rated"]),
+                "delta": row["delta"], "chess960": bool(game.get("chess960")),
                 "expires_in": self._seconds_left(row["updated"]) if active else None}
+
+    def _engine_elo(self, level: str) -> int | None:
+        if self.ratings is None:
+            return None
+        with self.db.connect() as db:
+            return round(self.ratings.rating(db, "variant", level))
 
     def current(self, user: dict) -> dict | None:
         self._expire_if_due()
@@ -125,16 +134,19 @@ class VariantEngineGames(EngineGames):
         _, engine = self.engine.net_for(protocol)
         return {"name": variant["definition"]["name"], "builtin": variant["builtin"], "engine": engine,
                 "insights": self.engine.training(protocol)["insights"],
-                "levels": [{"id": key, "name": name} for key, name in LEVELS.items()], "default_level": DEFAULT_LEVEL}
+                "levels": self.ratings.table("variant") if self.ratings else
+                [{"id": key, "name": name} for key, name in LEVELS.items()], "default_level": DEFAULT_LEVEL}
 
     # ------------------------------------------------------------ Partie
 
-    def create(self, user: dict, variant_id: object, color: object, level: object = DEFAULT_LEVEL) -> dict:
+    def create(self, user: dict, variant_id: object, color: object, level: object = DEFAULT_LEVEL,
+               chess960: bool = False) -> dict:
+        """chess960: gemischte Grundaufstellung (variants.chess960)."""
         if type(variant_id) is not int:
             raise ApiError(400, "Bitte ein Spiel wählen.")
         if color not in ("w", "b", "r"):
             raise ApiError(400, "Ungültige Farbe.")
-        if not isinstance(level, str) or level not in LEVELS:
+        if not isinstance(level, str) or level not in GAME_LEVELS:
             raise ApiError(400, "Ungültige Spielstufe.")
         variant = self.storage.get_variant(variant_id, user["id"])
         if variant is None:
@@ -143,11 +155,13 @@ class VariantEngineGames(EngineGames):
             raise ApiError(400, "Für Standardschach gibt es die stärkere Engine unter „Schach“.")
         definition = variant["definition"]
         _, engine = self.engine.net_for(variants.to_protocol(definition))
+        if chess960 is True:
+            definition = variants.chess960(definition, self.movegen)
         if color == "r":
             color = random.SystemRandom().choice("wb")
         # Kopie der Regeln: die Partie bleibt spielbar, auch wenn das Spiel geloescht wird
         game = {"variant_id": variant_id, "name": definition["name"], "definition": definition, "engine": engine,
-                "level": level}
+                "level": level, "chess960": "chess960" in definition}
         now = int(time.time())
         with self.db.transaction() as db:  # Pruefen und Belegen ohne Luecke
             self._expire(db)
@@ -159,7 +173,7 @@ class VariantEngineGames(EngineGames):
             game_id = db.execute(
                 "INSERT INTO engine_games (user_id, human_color, fens, engine_id, engine_name, variant, created, "
                 "updated) VALUES (?, ?, '[]', ?, ?, ?, ?, ?)",
-                (user["id"], color, f"Custom Game: {definition['name']}", f"{LEVELS[level]}: {engine['label']}",
+                (user["id"], color, f"Custom Game: {definition['name']}", f"{GAME_LEVELS[level]}: {engine['label']}",
                  json.dumps(game, ensure_ascii=False), now, now)).lastrowid
             if self.waitlist:
                 self.waitlist.consume(db, user["id"])
@@ -212,9 +226,12 @@ class VariantEngineGames(EngineGames):
                            (int(time.time()), game_id))
             game, entries = json.loads(row["variant"]), json.loads(row["moves"])
             with self.pool.search_slot():  # dieselben Rechenplaetze wie die Schach-Engine
+                # 960: das Netz der urspruenglichen Aufstellung rechnet mit
+                base = variants.base_definition(game["definition"])
                 answer = self.engine.game_think(game_id, variants.to_protocol(game["definition"]),
                                            [e["move"] for e in entries], int(seconds * 1000),
-                                           game.get("level", "stark"))
+                                           game.get("level", "stark"),
+                                           rules_key(variants.to_protocol(base)) if base is not game["definition"] else None)
             self._play(user, row, answer["move"])
         finally:
             with self._thinking_lock:
@@ -237,6 +254,6 @@ class VariantEngineGames(EngineGames):
             current = self._load(db, user, game_id)
             if current["status"] != "active" or current["moves"] != row["moves"]:
                 raise ApiError(409, "Das Brett hat sich inzwischen geändert.")
-            db.execute("UPDATE engine_games SET moves = ?, ply = ?, updated = ? WHERE id = ?",
+            db.execute("UPDATE engine_games SET moves = ?, ply = ?, updated = ?, rated = 0 WHERE id = ?",
                        (json.dumps(entries, ensure_ascii=False), len(entries), int(time.time()), game_id))
         return self._view(user, game_id)

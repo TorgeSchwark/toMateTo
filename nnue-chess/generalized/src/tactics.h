@@ -16,16 +16,28 @@ constexpr int kRoyalValue = 20000; // im Abtausch: Koenig schlaegt zuletzt
 constexpr int kNoAttacker = 1 << 20;
 
 // Kann die Figur auf `from` (in dieser Stellung) auf `to` schlagen? Gleiter
-// werden von jeder Figur dazwischen blockiert.
-bool attacks_square(const vmg::Variant& v, const vmg::Position& p, int from, int to);
+// werden von jeder Figur dazwischen blockiert. `zones`: die der Stellung, wenn
+// schon ausgerechnet.
+bool attacks_square(const vmg::Variant& v, const vmg::Position& p, int from, int to,
+                    const vmg::Zones* zones = nullptr);
 
 // Figurenfelder beider Seiten - damit niemand jedes Mal das ganze Brett
-// ablaufen muss.
+// ablaufen muss. Dazu die Sperr- und Abwehrfelder der Stellung.
 struct PieceList {
     std::array<std::array<uint16_t, vmg::kMaxSquares>, 2> squares;
     std::array<int, 2> count{0, 0};
+    vmg::Zones zones;
     void build(const VariantTables& t, const vmg::Position& p);
 };
+
+// Ist das leere Feld `sq` fuer die Figur der Farbe `color` auf `mover` zu
+// (vmg::is_closed) - mit den Zonen der Stellung, wenn es sie gibt
+inline bool closed_for(const vmg::Variant& v, const vmg::Position& p, const vmg::Zones* zones, int sq,
+                       vmg::Color color, int mover, int ignored = -1) {
+    if (!(v.has_blocks || v.has_wards)) return false;
+    return zones && zones->active ? zones->closed(v, p, sq, color, mover, ignored)
+                                  : vmg::is_closed(v, p, sq, color, mover, ignored);
+}
 
 // Fuer jede Farbe: wie oft ist ein Feld angegriffen (auch eigene = gedeckt)
 // und vom wie billigsten Angreifer.
@@ -40,10 +52,11 @@ struct AttackMap {
 // gerade noch). Erreichen Gleiten und ein Sprung dasselbe Feld, kommt es
 // zweimal. Leere gesperrte oder gegnerisch abgewehrte Felder greift sie nicht
 // an, und dort endet jede Linie.
-// Ohne Zwischenliste - das laeuft fuer jeden Zug.
+// Ohne Zwischenliste - das laeuft fuer jeden Zug. `zones`: die der Stellung p,
+// wenn schon ausgerechnet (sonst wird je Feld gefragt).
 template <class Hit>
 inline void for_each_attack(const VariantTables& t, const vmg::Position& p, int type, vmg::Color color, int from,
-                            int vacated, Hit&& on_square) {
+                            int vacated, Hit&& on_square, const vmg::Zones* zones = nullptr) {
     const vmg::Variant& v = t.v;
     // die Figur selbst sperrt nicht - weder dort, wo sie steht, noch wo sie war
     const int gone = vacated >= 0 ? vacated : from;
@@ -51,7 +64,7 @@ inline void for_each_attack(const VariantTables& t, const vmg::Position& p, int 
     // nicht an, und dort endet ihre Linie.
     auto walled = [&](int sq) {
         return (v.has_blocks || v.has_wards) && (sq == vacated || p.cells[static_cast<std::size_t>(sq)].empty()) &&
-               vmg::is_closed(v, p, sq, color, from, gone);
+               closed_for(v, p, zones, sq, color, from, gone);
     };
     auto hit = [&](int sq) {
         if (!walled(sq)) on_square(sq);

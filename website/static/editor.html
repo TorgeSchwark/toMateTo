@@ -25,7 +25,7 @@ details.more label{margin-top:10px}
   width:100%;display:flex;align-items:center;gap:10px;text-align:left;cursor:pointer;
   background:transparent;color:var(--paper);border:1px solid var(--line);border-radius:8px;padding:6px 10px;
 }
-#pieceList button[aria-pressed="true"]{border-color:var(--gold);background:rgba(245,208,66,.14)}
+#pieceList button[aria-pressed="true"]{border-color:var(--gold);background:rgba(227,154,88,.14)}
 #pieceList .name{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 #pieceList .count{color:var(--muted);font-size:.85rem}
 .dim{display:flex;gap:10px;flex-wrap:wrap}
@@ -72,7 +72,7 @@ details.more label{margin-top:10px}
 .mc .mark{pointer-events:none;overflow:visible}
 .mc .mark .m{fill:var(--move)}
 .mc .mark .c{fill:none;stroke:var(--tomato);stroke-width:11}
-.mc .inf{position:absolute;right:1px;bottom:-1px;font:700 calc(var(--cell) * .42)/1 system-ui,sans-serif;color:#10200f;pointer-events:none}
+.mc .inf{position:absolute;right:1px;bottom:-1px;font:700 calc(var(--cell) * .42)/1 system-ui,sans-serif;color:#3a2614;pointer-events:none}
 
 .tools{display:flex;flex-direction:column;gap:10px;margin-bottom:12px}
 .legend{display:flex;flex-wrap:wrap;gap:6px 18px;font-size:.88rem;color:var(--muted);margin-top:10px}
@@ -108,13 +108,13 @@ details.more label{margin-top:10px}
 #blockGrid button.me svg{width:100%;height:100%}
 #blockGrid button:hover:not(.me):not(:disabled){filter:brightness(1.12)}
 .zone-key{display:inline-block;width:1.1em;height:1.1em;vertical-align:-.2em;margin-right:4px;border-radius:3px}
-.zone-key.blk{background:repeating-linear-gradient(135deg,rgba(120,110,235,.95) 0 2px,#e8eed8 2px 5px)}
+.zone-key.blk{background:repeating-linear-gradient(135deg,rgba(120,110,235,.95) 0 2px,#f0d9b5 2px 5px)}
 .zone-key.ward{border:2px solid #f59e0b;background:rgba(251,191,36,.6);box-sizing:border-box;border-radius:50% 50% 50% 50% / 35% 35% 65% 65%}
 #check{margin:10px 0 0;padding:0;list-style:none}
 #check li{border-radius:8px;padding:7px 10px;margin-top:6px;font-size:.95rem;border:1px solid var(--line)}
 #check li.ok{border-color:#3ecf8e}
 #check li.problem{border-color:var(--tomato);background:rgba(224,70,52,.18)}
-#check li.hint-line{border-color:var(--gold);background:rgba(245,208,66,.1)}
+#check li.hint-line{border-color:var(--gold);background:rgba(227,154,88,.1)}
 
 #liveBoard{margin:0 auto}
 #liveBoard.pop{animation:pop .5s ease}
@@ -132,7 +132,7 @@ details.more label{margin-top:10px}
 .template-box{display:flex;flex-wrap:wrap;gap:8px;align-items:flex-end}
 .template-box select{padding:6px 8px;border-radius:8px;max-width:260px}
 .confirm-bar{display:flex;flex-wrap:wrap;gap:12px;align-items:center;position:sticky;bottom:10px;z-index:3;
-  border:2px solid var(--gold);background:#1f2d22}
+  border:2px solid var(--gold);background:var(--menu-bg,#4b3727)}
 .confirm-bar.done{border-color:#3ecf8e}
 #pieceList .state{font:700 .8rem system-ui,sans-serif;color:var(--gold)}
 #pieceList .state.ok{color:#3ecf8e}
@@ -377,7 +377,15 @@ function storeDraft(){
 function readDraft(key = DRAFT_KEY){
   try{
     const d = JSON.parse(localStorage.getItem(key));
-    if (d && Array.isArray(d.pieces) && d.width >= 3 && d.height >= 3) return d;
+    if (d && Array.isArray(d.pieces) && d.width >= 3 && d.height >= 3){
+      // Vorschlagsnamen aus der anderen Sprache wandern mit; Bestaetigtes bleibt bestaetigt.
+      for (const p of d.pieces){
+        const confirmed = isConfirmed(p);
+        p.name = I18N.pieceName(p.name);
+        if (confirmed) stamp(p);
+      }
+      return d;
+    }
   }catch(e){}
   return null;
 }

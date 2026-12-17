@@ -61,6 +61,10 @@ DEFAULTS = {
     # neuen Spiel-Suche "standard" erzeugte. Gespielt wird mit "standard".
     "selfplay_search": "classic",
     "random_move": 0.05,
+    # Self-Play-Partie werten, sobald 5 Halbzuege lang |Wert| darueber liegt
+    # (0: immer ausspielen). Gemessen (README.md, "Entschiedene Partien"):
+    # 1000 statt 2500 spart Zeit, die Netze waren gleich stark.
+    "adjudicate": 1_000,
     "window": 4,               # so viele letzte Runden werden mittrainiert
     "epochs": 8,
     "lr": 3e-4,
@@ -75,6 +79,10 @@ DEFAULTS = {
     "gate_nodes": 4_000,
     "gate_score": 0.52,        # so viele Punkte muss das neue Netz holen
     "reference_games": 200,    # Messung gegen Regel-Bewertung und Startnetz
+    # Duell und Messungen hoeren auf, sobald das Ergebnis um so viele
+    # Standardfehler von der Schwelle entfernt ist (0: immer alle Partien).
+    # Die Entscheidung bleibt dieselbe, bei klaren Faellen reichen 60 Partien.
+    "decide_sigmas": 3.0,
 }
 QUICK = {"positions": 3_000, "nodes": 600, "epochs": 2, "gate_games": 20, "gate_nodes": 600, "reference_games": 20,
          "window": 2, "moves": 8, "policy_epochs": 1}
@@ -404,7 +412,7 @@ class Run:
         os.replace(temporary, self.state_file)
 
     def match(self, net: Path, against, games: int, nodes: int, first_seed: int, policy: Path | None = None,
-              policy_other: Path | None = None) -> dict:
+              policy_other: Path | None = None, decide: float | None = None) -> dict:
         arguments = [BUILD / "match", "--net", net, "--against", against, "--game", self.game_file,
                      "--pairs", max(1, games // 2), "--nodes", nodes, "--threads", self.threads,
                      "--first-seed", first_seed]
@@ -412,6 +420,8 @@ class Run:
             arguments += ["--policy", policy]
         if policy_other:
             arguments += ["--policy-other", policy_other]
+        if decide is not None and self.config["decide_sigmas"] > 0:
+            arguments += ["--decide", round(decide, 4), "--sigmas", self.config["decide_sigmas"]]
         return run_tool(arguments, self.log, "SCORE")
 
     def reference(self, best: Path) -> None:
@@ -429,9 +439,29 @@ class Run:
             if key == "vs_start" and unchanged:
                 self.state[key] = [0, 0, 0]
                 continue
+            # gegen die Regel-Bewertung entscheidet die Schwelle zum Veroeffentlichen
+            line = 1 / (1 + 10 ** (-NET_SPEED_PENALTY_ELO / 400)) if key == "vs_rules" else 0.5
             r = self.match(best, opponent, config["reference_games"], config["gate_nodes"], 3_000_000_000,
-                           policy=self.policy(), policy_other=other)
+                           policy=self.policy(), policy_other=other, decide=line)
             self.state[key] = list(elo_range(r["wins"], r["draws"], r["losses"]))
+
+    # Ab so vielen Remis in der letzten Runde (Anteil) wechselt das Self-Play zur Regel-Bewertung
+    HAND_DRAW_SHARE = 0.8
+
+    def hand_selfplay_reason(self) -> str:
+        """Warum diese Runde mit der Regel-Bewertung gespielt wird ("" = mit dem Netz).
+        Ein Netz, das das Spiel noch nicht versteht (Startnetz auf einem Spiel mit vielen
+        fremden Figuren), schlaegt kaum etwas: fast alle Partien enden remis, und es lernt
+        nur "alles ist remis". Die Regel-Bewertung kennt den Materialwert jeder Figur und
+        liefert entschiedene Partien, aus denen das Netz lernt."""
+        rules = self.state.get("vs_rules")
+        if rules and rules[2] < 0:
+            return (f"das Netz spielt klar schlechter als die Regel-Bewertung ({rules[0]:+} Elo) - "
+                    "sie liefert die Lernpartien")
+        share = self.state.get("last_draw_share")
+        if share is not None and share > self.HAND_DRAW_SHARE and not self.state.get("last_was_hand"):
+            return f"die letzte Runde endete zu {share:.0%} remis - die Regel-Bewertung liefert entschiedenere Partien"
+        return ""
 
     def one_round(self) -> bool:
         config = self.config
@@ -446,11 +476,18 @@ class Run:
             self.print_strength("Start")
 
         prefix = self.dir / "data" / f"round_{number:03d}"
-        print(f"1/3 Self-Play: {config['positions']:,} Stellungen mit {best.name}", flush=True)
-        arguments = [BUILD / "selfplay", "--game", self.game_file, "--net", best, "--out", prefix,
+        hand_reason = self.hand_selfplay_reason()
+        teacher = "der Regel-Bewertung" if hand_reason else best.name
+        print(f"1/3 Self-Play: {config['positions']:,} Stellungen mit {teacher}", flush=True)
+        if hand_reason:
+            print(f"    ({hand_reason})", flush=True)
+        arguments = [BUILD / "selfplay", "--game", self.game_file, *(["--hand"] if hand_reason else ["--net", best]),
+                     "--out", prefix,
                      "--positions", config["positions"], "--nodes", config["nodes"],
                      "--search", config["selfplay_search"],
                      "--random-move", config["random_move"], "--threads", self.threads,
+                     # die grobe Regel-Bewertung ist dafuer nicht gemessen: nur mit Netz frueher werten
+                     "--adjudicate", 2500 if hand_reason else config["adjudicate"],
                      "--opening-max", config.get("opening_max", 10), "--seed", number]
         use_policy = config["moves"] > 0 and self.policy() is not None
         if use_policy:
@@ -464,8 +501,11 @@ class Run:
         draw_share, one_side = play["draws"] / games, max(play["white_wins"], play["black_wins"]) / games
         print(f"    {games:.0f} Partien (Weiss {play['white_wins']:.0f}, Remis {play['draws']:.0f}, "
               f"Schwarz {play['black_wins']:.0f}), im Schnitt {play['avg_plies']:.0f} Halbzuege")
+        self.state["last_draw_share"] = round(draw_share, 3)
+        self.state["last_was_hand"] = bool(hand_reason)
         if draw_share > 0.9:
-            print("    Hinweis: fast alles Remis - aus solchen Partien lernt ein Netz wenig ueber Gewinnen.")
+            print("    Hinweis: fast alles Remis - aus solchen Partien lernt ein Netz wenig ueber Gewinnen"
+                  + ("." if hand_reason else " (naechste Runde spielt die Regel-Bewertung)."))
         if one_side > 0.85:
             print("    Hinweis: eine Farbe gewinnt fast immer - das Spiel ist vermutlich sehr einseitig.")
         self.state["data_rounds"] = [r for r in self.state["data_rounds"] if r != number] + [number]
@@ -491,7 +531,8 @@ class Run:
         # in jeder Runde andere Eroeffnungen, damit sich nichts auf sie einschiesst;
         # beide Seiten mit demselben (neuesten) Fokus-Netz
         gate = self.match(candidate, best, config["gate_games"], config["gate_nodes"],
-                          2_000_000_000 + number * 100_000, policy=self.policy(), policy_other=self.policy())
+                          2_000_000_000 + number * 100_000, policy=self.policy(), policy_other=self.policy(),
+                          decide=config["gate_score"])
         score = (gate["wins"] + gate["draws"] / 2) / (gate["wins"] + gate["draws"] + gate["losses"])
         promoted = score >= config["gate_score"]
 

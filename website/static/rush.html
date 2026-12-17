@@ -1,0 +1,377 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<link rel="icon" href="/favicon.ico?v=2" sizes="32x32">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ToMateTo – Rätsel-Rush</title>
+<link rel="stylesheet" href="/static/common.css">
+<link rel="stylesheet" href="/static/site.css">
+<style>
+.top .sitebar{flex:1 1 320px}
+#content{display:flex;flex-direction:column;gap:14px;max-width:1000px;margin:0 auto}
+#menu{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:16px;align-items:start}
+#menu h2,#menu h3{margin:0}
+.modes{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
+.mode{min-width:0;overflow-wrap:anywhere}
+.mode{display:flex;flex-direction:column;align-items:center;gap:2px;padding:14px 6px;border-radius:10px;border:1px solid var(--line);
+  background:var(--panel);color:var(--paper);font:inherit;cursor:pointer;text-align:center}
+.mode b{font-size:1.2rem}
+.mode small{color:var(--muted)}
+.mode.on{border-color:var(--gold);outline:2px solid var(--gold)}
+.field{display:flex;flex-direction:column;gap:4px}
+select{padding:8px 10px;border-radius:8px;max-width:100%}
+.best{width:100%;border-collapse:collapse;font-size:.95rem}
+.best th,.best td{padding:5px 8px;text-align:left;border-bottom:1px solid var(--line)}
+.best td.n,.best th.n{text-align:right}
+.tabs{display:flex;gap:6px;flex-wrap:wrap}
+.tabs .btn.on{outline:2px solid var(--gold)}
+.top-list{list-style:none;margin:0;padding:0;display:grid;gap:4px;font-size:.95rem}
+.top-list li{display:flex;justify-content:space-between;gap:10px}
+#play{display:flex;flex-direction:column;gap:8px;max-width:560px;width:100%;margin:0 auto;min-width:0}
+#bar{display:flex;align-items:center;gap:10px}
+#bar h2{margin:0;font-size:1.15rem;white-space:nowrap}
+#timer{font:700 1.5rem system-ui,sans-serif;min-width:3.6ch;font-variant-numeric:tabular-nums}
+#timer.low{color:var(--tomato)}
+#strikes{letter-spacing:.15em;font-size:1.25rem;color:var(--tomato);white-space:nowrap}
+#score{margin-left:auto;font:700 1.35rem system-ui,sans-serif;white-space:nowrap}
+#fsBtn{flex:0 0 auto;background:var(--panel);color:var(--paper);border:1px solid var(--line);border-radius:8px;padding:7px 11px;font:inherit;cursor:pointer}
+#boardBox{display:flex;justify-content:center}
+#boardBox .board-box{margin:0}
+#feedback{display:flex;align-items:center;gap:10px;flex-wrap:wrap;border-radius:10px;padding:10px 14px;background:var(--panel);
+  font-size:1.05rem;font-weight:600;line-height:1.25;min-height:48px}
+#feedback.good{background:#1f7a4d;color:#fff}
+#feedback.bad{background:var(--tomato);color:#fff}
+#feedback .sub{flex:1 0 100%;font-weight:400;font-size:.95rem;opacity:.95}
+#buttons{display:grid;grid-template-columns:repeat(2,1fr);gap:8px}
+#buttons .btn{padding:12px 6px;justify-content:center;text-align:center;white-space:normal;line-height:1.15}
+@media (max-width:900px){
+  #menu{grid-template-columns:minmax(0,1fr)}
+  body.rushing{overflow:hidden}
+  body.rushing .wrap{height:100dvh;display:flex;flex-direction:column;padding-bottom:6px}
+  body.rushing #content{flex:1 1 auto;min-height:0;width:100%}
+  body.rushing .legal-links{display:none}
+}
+html.fs .wrap > header.top, html.fs .legal-links, html.fs .site-notice{display:none}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header class="top"><div class="sitebar" id="siteBar"></div></header>
+  <div class="error" id="error" role="alert"></div>
+
+  <section class="panel" id="needLogin" hidden>
+    <h2>Rätsel-Rush</h2>
+    <p>Für den Rush brauchst du einen Namen – als Gast oder mit Konto. Gäste kommen nicht in die Bestenlisten.</p>
+    <a class="btn primary" id="loginLink" href="/account">Als Gast spielen oder anmelden</a>
+  </section>
+
+  <div id="content" hidden>
+    <!-- Menue: Art, Spiel, eigene Bestwerte, Bestenlisten -->
+    <div id="menu">
+      <section class="panel">
+        <h2>Rätsel-Rush</h2>
+        <p class="hint">So viele Rätsel wie möglich. Jedes gelöste Rätsel bringt einen Punkt, die Rätsel werden immer schwerer, nach 3 Fehlern ist Schluss. Auch Aufgeben zählt als Fehler.</p>
+        <div class="modes" id="modes"></div>
+        <label class="field" style="margin-top:12px">Spiel
+          <select id="game"></select>
+        </label>
+        <div id="infoBox" style="margin-top:8px"></div>
+        <button type="button" class="btn primary" id="startBtn" style="margin-top:12px;width:100%;justify-content:center">Los geht’s</button>
+        <h3 style="margin-top:18px">Deine Bestwerte</h3>
+        <div id="mine"></div>
+      </section>
+      <section class="panel">
+        <h3>Bestenliste</h3>
+        <div class="tabs" id="periodTabs"></div>
+        <div class="tabs" id="modeTabs" style="margin-top:6px"></div>
+        <ol class="top-list scroll-list short" id="top" style="margin-top:10px"></ol>
+      </section>
+    </div>
+
+    <!-- Lauf: Brett oben, darunter Rueckmeldung und Knoepfe -->
+    <section id="play" aria-label="Rush" hidden>
+      <div id="bar">
+        <span id="timer"></span>
+        <span id="strikes" aria-live="polite"></span>
+        <span id="score"></span>
+        <button type="button" id="fsBtn" aria-label="Vollbild" title="Vollbild">⛶</button>
+      </div>
+      <div id="boardBox">
+        <div class="board-box">
+          <div class="board" id="board" role="grid" aria-label="Spielbrett"></div>
+          <div id="chooser" role="dialog" aria-label="Zug wählen" hidden>
+            <div class="box"><div id="chooserTitle"></div><div class="choices" id="choices"></div></div>
+          </div>
+        </div>
+      </div>
+      <div id="below">
+        <div id="feedback" aria-live="polite"><span id="fbText"></span><span class="sub" id="fbSub"></span></div>
+        <div id="buttons">
+          <button type="button" class="btn" id="skip">Überspringen (Fehler)</button>
+          <button type="button" class="btn" id="quit">Beenden</button>
+          <button type="button" class="btn primary" id="again" hidden>Nochmal</button>
+          <button type="button" class="btn" id="toMenu" hidden>Zum Menü</button>
+        </div>
+      </div>
+      <section class="piece-info" id="pieceInfo" aria-live="polite" hidden></section>
+    </section>
+  </div>
+</div>
+
+<script src="/static/config.js"></script>
+<script src="/static/lang-en.js"></script>
+<script src="/static/i18n.js"></script>
+<script src="/static/pieces.js"></script>
+<script src="/static/pieceinfo.js"></script>
+<script src="/static/board.js"></script>
+<script src="/static/site.js"></script>
+<script src="/static/levy.js"></script>
+<script>
+'use strict';
+const $ = id => document.getElementById(id);
+const node = Site.node;
+let overview = null, mode = 'rush3', run = null, busy = false, shownInfo = null, deadline = 0, ticker = null;
+let period = 'all', topMode = 'rush3';
+const modeLabel = id => ({ rush3: t('3 Minuten'), rush5: t('5 Minuten'), survival: t('Überleben') }[id] || id);
+
+const board = VariantBoard({
+  board:$('board'), chooser:$('chooser'), chooserTitle:$('chooserTitle'), choices:$('choices'), info:$('pieceInfo'),
+  onMove: move => play(move.slice(0, 4)),
+  onSelect: () => {}
+});
+
+function fit(){
+  if (!run || !run.puzzle) return;
+  const def = run.puzzle.definition;
+  const mobile = window.matchMedia('(max-width:900px)').matches;
+  let cell = Math.min(72, Math.floor($('play').clientWidth / def.width));
+  if (mobile){
+    const top = $('boardBox').getBoundingClientRect().top;
+    const room = window.innerHeight - top - $('below').offsetHeight - 14;
+    cell = Math.min(cell, Math.floor(room / def.height));
+  }
+  $('board').style.setProperty('--cell', Math.max(20, cell) + 'px');
+}
+window.addEventListener('resize', () => requestAnimationFrame(fit));
+
+function setFullscreen(on){
+  document.documentElement.classList.toggle('fs', on);
+  $('fsBtn').textContent = on ? '✕' : '⛶';
+  try{ localStorage.setItem('tomateto.puzzlefs', on ? '1' : '0'); }catch(e){}
+  if (on && document.documentElement.requestFullscreen) document.documentElement.requestFullscreen().catch(() => {});
+  if (!on && document.fullscreenElement && document.exitFullscreen) document.exitFullscreen().catch(() => {});
+  setTimeout(fit, 50);
+}
+$('fsBtn').addEventListener('click', () => setFullscreen(!document.documentElement.classList.contains('fs')));
+
+function feedback(text, kind, sub){
+  $('feedback').className = kind || '';
+  $('fbText').textContent = text;
+  $('fbSub').textContent = sub || '';
+  $('fbSub').hidden = !sub;
+  requestAnimationFrame(fit);
+}
+
+/* ---- Zeit: der Server zaehlt, hier wird nur angezeigt */
+function clock(){
+  if (!run || run.status !== 'open' || run.left === null){ $('timer').textContent = run && run.limit === 0 ? '∞' : ''; return; }
+  const left = Math.max(0, deadline - Date.now()) / 1000;
+  const m = Math.floor(left / 60), s = Math.floor(left % 60);
+  $('timer').textContent = m + ':' + String(s).padStart(2, '0');
+  $('timer').classList.toggle('low', left <= 15);
+  if (left <= 0){
+    clearInterval(ticker); ticker = null;
+    setTimeout(refresh, 2300);   // etwas Spielraum: der Server beendet erst nach der Gnadenfrist
+  }
+}
+async function refresh(){
+  if (!run) return;
+  try{ show(await Site.request('/api/rush/' + run.id)); }catch(e){ $('error').textContent = e.message; }
+}
+
+function show(data, extra){
+  run = data;
+  const over = data.status !== 'open';
+  document.body.classList.add('rushing');
+  $('menu').hidden = true;
+  $('play').hidden = false;
+  if (data.left !== null) deadline = Date.now() + data.left * 1000;
+  clearInterval(ticker);
+  ticker = null;
+  if (!over && data.left !== null) ticker = setInterval(clock, 250);
+  clock();
+  $('strikes').textContent = '✗'.repeat(data.strikes) + '·'.repeat(Math.max(0, data.max_strikes - data.strikes));
+  $('score').textContent = String(data.score);
+  $('skip').hidden = over;
+  $('quit').hidden = over;
+  $('again').hidden = !over;
+  $('toMenu').hidden = !over;
+  if (data.puzzle){
+    const p = data.puzzle;
+    board.show(p.definition, p.state, { last:p.last, mine: over ? null : p.color });
+    board.setFlipped(p.color === 'b');
+  }
+  if (over){
+    const why = { time:t('Die Zeit ist um.'), strikes:t('Drei Fehler – das war’s.'), left:t('Beendet.'), idle:t('Beendet.'),
+                  empty:t('Alle Rätsel dieses Spiels gelöst – stark!') }[data.reason] || '';
+    feedback(t('{n} gelöst', { n:data.score }), data.score > 0 && data.score >= data.best ? 'good' : '',
+             why + ' ' + t('Dein Bestwert: {n}', { n:data.best }));
+    loadOverview();
+  } else if (extra){
+    feedback(extra.text, extra.kind, extra.sub);
+  } else {
+    feedback(t('Du bist am Zug.'), '');
+  }
+  requestAnimationFrame(fit);
+}
+
+async function play(move){
+  if (busy || !run || run.status !== 'open') return;
+  busy = true;
+  try{
+    const data = await Site.request('/api/rush/' + run.id + '/move', { move });
+    if (data.late) show(data);
+    else if (data.correct && data.solved) show(data, { text:'✓ ' + t('Richtig!'), kind:'good', sub:t('Nächstes Rätsel') });
+    else if (data.correct) show(data, { text:'✓ ' + t('Richtig!'), kind:'good', sub:t('Weiter – finde den nächsten Zug.') });
+    else show(data, { text:'✗ ' + t('Falsch – das war ein Fehler.'), kind:'bad', sub:t('Fehler: {n} von {max}', { n:data.strikes, max:data.max_strikes }) });
+  }catch(e){ $('error').textContent = e.message; }
+  busy = false;
+}
+
+$('skip').addEventListener('click', async () => {
+  if (busy || !run || run.status !== 'open') return;
+  busy = true;
+  try{
+    const data = await Site.request('/api/rush/' + run.id + '/skip', {});
+    show(data, { text:'✗ ' + t('Übersprungen.'), kind:'bad', sub:t('Fehler: {n} von {max}', { n:data.strikes, max:data.max_strikes }) });
+  }catch(e){ $('error').textContent = e.message; }
+  busy = false;
+});
+$('quit').addEventListener('click', async () => {
+  if (!run || run.status !== 'open') return;
+  try{ show(await Site.request('/api/rush/' + run.id + '/finish', {})); }catch(e){ $('error').textContent = e.message; }
+});
+$('again').addEventListener('click', () => begin());
+$('toMenu').addEventListener('click', () => {
+  run = null;
+  document.body.classList.remove('rushing');
+  $('play').hidden = true;
+  $('menu').hidden = false;
+  loadOverview();
+});
+
+async function begin(){
+  $('error').textContent = '';
+  try{
+    const data = await Site.request('/api/rush/start', { game:$('game').value, mode });
+    show(data);
+  }catch(e){ $('error').textContent = e.message; }
+}
+$('startBtn').addEventListener('click', begin);
+$('game').addEventListener('change', () => {
+  try{ localStorage.setItem('tomateto.rushgame', $('game').value); }catch(e){}
+  showInfo();
+  loadTop();
+});
+function showInfo(){
+  const g = overview && overview.games.find(x => x.name === $('game').value);
+  if (g && g.variant_id && shownInfo !== g.variant_id){ shownInfo = g.variant_id; Site.infoButton($('infoBox'), g.variant_id); }
+}
+
+/* ---- Menue */
+function drawModes(){
+  const box = $('modes');
+  box.textContent = '';
+  for (const m of overview.modes){
+    const b = node('button', undefined, 'mode' + (m.id === mode ? ' on' : ''));
+    b.type = 'button';
+    b.append(node('b', modeLabel(m.id)), node('small', m.seconds ? t('3 Fehler') : t('3 Fehler, keine Zeit')));
+    b.addEventListener('click', () => { mode = m.id; drawModes(); });
+    box.appendChild(b);
+  }
+}
+function drawMine(){
+  const box = $('mine');
+  box.textContent = '';
+  if (!overview.stats.length){ box.appendChild(node('p', t('Noch kein Rush gespielt.'), 'hint')); return; }
+  const table = node('table', undefined, 'best');
+  const head = node('tr');
+  head.append(node('th', t('Spiel')), ...overview.modes.map(m => node('th', modeLabel(m.id), 'n')));
+  table.appendChild(head);
+  for (const s of overview.stats){
+    const row = node('tr');
+    row.appendChild(node('td', I18N.gameName(s.game)));
+    for (const m of overview.modes){
+      const v = s.modes[m.id];
+      row.appendChild(node('td', v ? v.best + (v.today !== null && v.today !== undefined ? ' (' + t('heute') + ' ' + v.today + ')' : '') : '–', 'n'));
+    }
+    table.appendChild(row);
+  }
+  box.appendChild(table);
+}
+function drawTabs(){
+  const p = $('periodTabs'), m = $('modeTabs');
+  p.textContent = '';
+  m.textContent = '';
+  for (const [id, label] of [['all', t('Gesamt')], ['day', t('Heute')]]){
+    const b = node('button', label, 'btn small' + (period === id ? ' on' : ''));
+    b.type = 'button';
+    b.addEventListener('click', () => { period = id; drawTabs(); loadTop(); });
+    p.appendChild(b);
+  }
+  for (const x of overview.modes){
+    const b = node('button', modeLabel(x.id), 'btn small' + (topMode === x.id ? ' on' : ''));
+    b.type = 'button';
+    b.addEventListener('click', () => { topMode = x.id; drawTabs(); loadTop(); });
+    m.appendChild(b);
+  }
+}
+async function loadTop(){
+  try{
+    const data = await Site.request('/api/rush/top?mode=' + topMode + '&period=' + period + '&game=' + encodeURIComponent($('game').value));
+    const list = $('top');
+    list.textContent = '';
+    for (const r of data.rows){
+      const li = node('li');
+      const a = node('a', r.name);
+      a.href = '/profile?id=' + r.id;
+      a.style.color = 'inherit';
+      li.append(a, node('span', String(r.best)));
+      list.appendChild(li);
+    }
+    if (!data.rows.length) list.appendChild(node('li', t('Noch niemand.')));
+  }catch(e){ $('error').textContent = e.message; }
+}
+
+async function loadOverview(){
+  overview = await Site.request('/api/rush');
+  const select = $('game');
+  const keep = select.value;
+  select.textContent = '';
+  for (const g of overview.games) select.appendChild(new Option(I18N.gameName(g.name) + ' (' + g.count + ')', g.name));
+  let saved = ''; try{ saved = localStorage.getItem('tomateto.rushgame') || ''; }catch(e){}
+  const wanted = keep || saved || '10x10 Chess';
+  select.value = [...select.options].some(o => o.value === wanted) ? wanted : (select.options[0] ? select.options[0].value : '');
+  drawModes(); drawMine(); drawTabs();
+  $('startBtn').disabled = !overview.games.length;
+  showInfo();
+  loadTop();
+  return overview;
+}
+
+(async function start(){
+  await Site.ready;
+  if (!Site.user){ $('loginLink').href = Site.loginUrl(); $('needLogin').hidden = false; return; }
+  $('content').hidden = false;
+  let wanted = null; try{ wanted = localStorage.getItem('tomateto.puzzlefs'); }catch(e){}
+  if (wanted === '1' || (wanted === null && window.matchMedia('(max-width:700px)').matches)) document.documentElement.classList.add('fs');
+  $('fsBtn').textContent = document.documentElement.classList.contains('fs') ? '✕' : '⛶';
+  try{
+    const data = await loadOverview();
+    if (data.current){ mode = data.current.mode; show(data.current); }
+  }catch(e){ $('error').textContent = e.message; }
+})();
+</script>
+</body>
+</html>

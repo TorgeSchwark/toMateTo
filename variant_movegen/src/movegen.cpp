@@ -46,17 +46,32 @@ void Variant::finalize() {
         t.capture_jump_lut.reset();
         for (const Jump& j : t.jumps)
             if (j.capture) t.capture_jump_lut.set(static_cast<std::size_t>(lut_index(j.dx, j.dy)));
-        t.block_lut.reset();
-        for (const Offset& o : t.blocks)
-            if (std::abs(o.dx) < kMaxSize && std::abs(o.dy) < kMaxSize)
-                t.block_lut.set(static_cast<std::size_t>(lut_index(o.dx, o.dy)));
+        // Tabelle und Liste der Versaetze, jeder nur einmal
+        auto zone_table = [](const std::vector<Offset>& offsets, std::bitset<kLutWidth * kLutWidth>& lut,
+                             std::vector<Offset>& set) {
+            lut.reset();
+            set.clear();
+            for (const Offset& o : offsets) {
+                if (std::abs(o.dx) >= kMaxSize || std::abs(o.dy) >= kMaxSize) continue;
+                const std::size_t index = static_cast<std::size_t>(lut_index(o.dx, o.dy));
+                if (lut.test(index)) continue;
+                lut.set(index);
+                set.push_back(o);
+            }
+        };
+        zone_table(t.blocks, t.block_lut, t.block_set);
         has_blocks = has_blocks || !t.blocks.empty();
-        t.ward_lut.reset();
-        for (const Offset& o : t.wards)
-            if (std::abs(o.dx) < kMaxSize && std::abs(o.dy) < kMaxSize)
-                t.ward_lut.set(static_cast<std::size_t>(lut_index(o.dx, o.dy)));
+        zone_table(t.wards, t.ward_lut, t.ward_set);
         has_wards = has_wards || !t.wards.empty();
         if (!t.royal && !t.pawn) promotion_targets.push_back(static_cast<int>(i));
+    }
+    block_rules.clear();
+    ward_rules.clear();
+    zone_mask = 0;
+    for (std::size_t i = 0; i < types.size(); ++i) {
+        for (const Offset& o : types[i].block_set) block_rules.push_back({static_cast<int>(i), o.dx, o.dy});
+        for (const Offset& o : types[i].ward_set) ward_rules.push_back({static_cast<int>(i), o.dx, o.dy});
+        if (!types[i].block_set.empty() || !types[i].ward_set.empty()) zone_mask |= 1u << i;
     }
 
     // "beliebig": erst finden, welche Figuren ueber ihre Verwandlungen bei
@@ -216,20 +231,20 @@ Position start_position(const Variant& v) {
     return p;
 }
 
+// Vom Feld aus rueckwaerts: fuer jede Sperrregel (Figurentyp, Versatz) gibt es
+// je Farbe genau ein Feld, von dem aus eine solche Figur `sq` sperren wuerde.
 bool is_blocked(const Variant& v, const Position& p, int sq, int mover, int ignored) {
     if (!v.has_blocks) return false;
     const int tx = sq % v.width, ty = sq / v.width;
-    const int squares = v.width * v.height;
-    for (int from = 0; from < squares; ++from) {
-        if (from == mover || from == ignored) continue;
-        const Cell& c = p.cells[static_cast<std::size_t>(from)];
-        if (c.empty()) continue;
-        const PieceType& t = v.types[static_cast<std::size_t>(c.type)];
-        if (t.blocks.empty()) continue;
-        const int dx = tx - from % v.width;
-        const int dy = (c.color == WHITE) ? ty - from / v.width : from / v.width - ty; // Sicht der Sperr-Figur
-        if (t.block_lut.test(static_cast<std::size_t>(lut_index(dx, dy)))) return true;
-    }
+    for (const Variant::ZoneRule& r : v.block_rules)
+        for (int color = 0; color < 2; ++color) {
+            const int x = tx - r.dx, y = color == WHITE ? ty - r.dy : ty + r.dy; // Sicht der Sperr-Figur
+            if (!on_board(v, x, y)) continue;
+            const int from = y * v.width + x;
+            if (from == mover || from == ignored) continue;
+            const Cell& c = p.cells[static_cast<std::size_t>(from)];
+            if (c.type == r.type && c.color == color) return true;
+        }
     return false;
 }
 
@@ -243,20 +258,19 @@ void blocked_by(const Variant& v, const Position& p, int from, std::vector<int>&
     }
 }
 
+// Ebenso rueckwaerts; abwehren kann nur die andere Farbe (das eigene Team haelt
+// nichts auf).
 bool is_warded(const Variant& v, const Position& p, int sq, Color side, int mover, int ignored) {
     if (!v.has_wards) return false;
     const int tx = v.file_of[static_cast<std::size_t>(sq)], ty = v.rank_of[static_cast<std::size_t>(sq)];
-    const int squares = v.width * v.height;
-    for (int from = 0; from < squares; ++from) {
+    const int color = side == WHITE ? BLACK : WHITE; // wer abwehrt
+    for (const Variant::ZoneRule& r : v.ward_rules) {
+        const int x = tx - r.dx, y = color == WHITE ? ty - r.dy : ty + r.dy; // Sicht der Abwehr-Figur
+        if (!on_board(v, x, y)) continue;
+        const int from = y * v.width + x;
         if (from == mover || from == ignored) continue;
         const Cell& c = p.cells[static_cast<std::size_t>(from)];
-        if (c.empty() || c.color == side) continue; // das eigene Team haelt nichts auf
-        const PieceType& t = v.types[static_cast<std::size_t>(c.type)];
-        if (t.wards.empty()) continue;
-        const int dx = tx - v.file_of[static_cast<std::size_t>(from)];
-        const int ay = v.rank_of[static_cast<std::size_t>(from)];
-        const int dy = (c.color == WHITE) ? ty - ay : ay - ty; // Sicht der Abwehr-Figur
-        if (t.ward_lut.test(static_cast<std::size_t>(lut_index(dx, dy)))) return true;
+        if (c.type == r.type && c.color == color) return true;
     }
     return false;
 }
@@ -277,77 +291,129 @@ void warded_by(const Variant& v, const Position& p, int from, std::vector<int>& 
 
 namespace {
 
-// Die Waende fuer die Figur auf `mover`: LEERE Felder, die eine andere Figur
-// sperrt (fuer beide Teams) oder die eine gegnerische Figur abwehrt. Dort darf
-// sie weder hin, noch endet ihre Linie dahinter - springen darueber geht.
-// Besetzte Felder sind nie geschuetzt.
-std::bitset<kMaxSquares> walls_for(const Variant& v, const Position& p, int mover) {
-    std::bitset<kMaxSquares> closed;
-    const uint8_t side = p.cells[static_cast<std::size_t>(mover)].color;
-    std::vector<int> zone;
-    const int squares = v.width * v.height;
-    for (int from = 0; from < squares; ++from) {
-        const Cell& c = p.cells[static_cast<std::size_t>(from)];
-        if (from == mover || c.empty()) continue;
-        zone.clear();
-        blocked_by(v, p, from, zone);
-        if (c.color != side) warded_by(v, p, from, zone);
-        for (int sq : zone)
-            if (p.cells[static_cast<std::size_t>(sq)].empty()) closed.set(static_cast<std::size_t>(sq));
-    }
-    return closed;
+// Liegt `sq` in der Sperr- (ward = false) bzw. Abwehrzone der Figur auf `from`?
+bool covers(const Variant& v, const Position& p, int from, int sq, bool ward) {
+    if (from < 0 || from >= v.width * v.height) return false;
+    const Cell& c = p.cells[static_cast<std::size_t>(from)];
+    if (c.empty()) return false;
+    const PieceType& t = v.types[static_cast<std::size_t>(c.type)];
+    const int dx = v.file_of[static_cast<std::size_t>(sq)] - v.file_of[static_cast<std::size_t>(from)];
+    const int ty = v.rank_of[static_cast<std::size_t>(sq)], ay = v.rank_of[static_cast<std::size_t>(from)];
+    const int dy = c.color == WHITE ? ty - ay : ay - ty; // Sicht der Figur
+    if (std::abs(dx) >= kMaxSize || std::abs(dy) >= kMaxSize) return false;
+    return (ward ? t.ward_lut : t.block_lut).test(static_cast<std::size_t>(lut_index(dx, dy)));
 }
 
 } // namespace
 
+void Zones::build(const Variant& v, const Position& p) {
+    active = v.has_blocks || v.has_wards;
+    if (!active) return;
+    const int squares = v.width * v.height;
+    std::fill_n(blocks_.begin(), squares, uint16_t(0));
+    std::fill_n(wards_[0].begin(), squares, uint16_t(0));
+    std::fill_n(wards_[1].begin(), squares, uint16_t(0));
+    for_each_piece(p, squares, [&](int from) {
+        const Cell& c = p.cells[static_cast<std::size_t>(from)];
+        if (!(v.zone_mask >> c.type & 1u)) return;
+        const PieceType& t = v.types[static_cast<std::size_t>(c.type)];
+        const int x = v.file_of[static_cast<std::size_t>(from)], y = v.rank_of[static_cast<std::size_t>(from)];
+        const int forward = c.color == WHITE ? 1 : -1;
+        for (const Offset& o : t.block_set) {
+            const int nx = x + o.dx, ny = y + o.dy * forward;
+            if (on_board(v, nx, ny)) ++blocks_[static_cast<std::size_t>(ny * v.width + nx)];
+        }
+        for (const Offset& o : t.ward_set) {
+            const int nx = x + o.dx, ny = y + o.dy * forward;
+            if (on_board(v, nx, ny)) ++wards_[c.color][static_cast<std::size_t>(ny * v.width + nx)];
+        }
+    });
+}
+
+// Alle Sperrer zaehlen, die ausgenommenen wieder abziehen
+bool Zones::blocked(const Variant& v, const Position& p, int sq, int mover, int ignored) const {
+    if (!active) return false;
+    int count = blocks_[static_cast<std::size_t>(sq)];
+    if (count == 0) return false;
+    count -= covers(v, p, mover, sq, false);
+    if (ignored != mover) count -= covers(v, p, ignored, sq, false);
+    return count > 0;
+}
+
+bool Zones::warded(const Variant& v, const Position& p, int sq, Color side, int mover, int ignored) const {
+    if (!active) return false;
+    const int color = side == WHITE ? BLACK : WHITE; // wer abwehrt
+    int count = wards_[color][static_cast<std::size_t>(sq)];
+    if (count == 0) return false;
+    auto enemy_covers = [&](int from) {
+        return from >= 0 && from < v.width * v.height && p.cells[static_cast<std::size_t>(from)].type >= 0 &&
+               p.cells[static_cast<std::size_t>(from)].color == color && covers(v, p, from, sq, true);
+    };
+    count -= enemy_covers(mover);
+    if (ignored != mover) count -= enemy_covers(ignored);
+    return count > 0;
+}
+
 namespace {
 
-// Mit Sperr- oder Abwehrfeldern: fuer jede Figur der Farbe `by` wird
-// geprueft, ob ihr Versatz zu `sq` eine ihrer Schlagregeln ist und ob das Feld
-// fuer sie offen ist. Ein Feld, das fuer den Angreifer gesperrt ist, greift er
-// nicht an; durch gesperrte oder leere abgewehrte Felder kommt er gleitend
-// nicht, und auf ein leeres abgewehrtes darf er auch nicht.
-bool is_attacked_scan(const Variant& v, const Position& p, int sq, Color by) {
-    const bool empty_target = p.cells[static_cast<std::size_t>(sq)].empty();
-    auto open = [&](int from) { return !(empty_target && is_closed(v, p, sq, by, from)); };
-    const int tx = sq % v.width, ty = sq / v.width;
-    const int squares = v.width * v.height;
-    for (int from = 0; from < squares; ++from) {
+// Mit Sperr- oder Abwehrfeldern, vom Ziel aus rueckwaerts wie unten: Ein Feld,
+// das fuer den Angreifer gesperrt ist, greift er nicht an; durch gesperrte oder
+// leere abgewehrte Felder kommt er gleitend nicht, und auf ein leeres
+// abgewehrtes darf er auch nicht. closed(feld, angreifer): ist das (leere) Feld
+// fuer diesen Angreifer zu?
+template <class Closed>
+bool is_attacked_zoned(const Variant& v, const Position& p, int sq, Color by, Closed&& closed) {
+    const std::size_t target = static_cast<std::size_t>(sq);
+    const bool empty_target = p.cells[target].empty();
+    auto open = [&](int from) { return !(empty_target && closed(sq, from)); };
+    const int tx = v.file_of[target], ty = v.rank_of[target];
+    const int forward = (by == WHITE) ? 1 : -1;
+    for (const Offset& o : v.capture_offsets) {
+        if (o.dx == 0 && o.dy == 0) continue;
+        const int x = tx - o.dx, y = ty - o.dy * forward;
+        if (!on_board(v, x, y)) continue;
+        const int from = y * v.width + x;
         const Cell& c = p.cells[static_cast<std::size_t>(from)];
-        if (c.empty() || c.color != by) continue;
-        const PieceType& t = v.types[static_cast<std::size_t>(c.type)];
-        const int ax = from % v.width, ay = from / v.width;
-        const int dx = tx - ax;
-        const int dy = (by == WHITE) ? ty - ay : ay - ty; // aus Sicht der Figur
-        if (dx == 0 && dy == 0) continue;
-        if (t.capture_jump_lut.test(static_cast<std::size_t>(lut_index(dx, dy)))) {
-            if (open(from)) return true;
-            continue;
-        }
-        if (dx != 0 && dy != 0 && std::abs(dx) != std::abs(dy)) continue; // keine gerade Linie
-        const int dist = std::max(std::abs(dx), std::abs(dy));
-        const int dir = direction_index(sign(dx), sign(dy));
-        if (t.slide_capture[static_cast<std::size_t>(dir)] < dist) continue;
-        const int stepx = sign(tx - ax), stepy = sign(ty - ay); // in Brettkoordinaten
-        bool clear = true;
-        for (int k = 1; k < dist; ++k) {
-            const int on_way = (ay + k * stepy) * v.width + ax + k * stepx;
-            if (!p.cells[static_cast<std::size_t>(on_way)].empty() || is_closed(v, p, on_way, by, from)) {
-                clear = false;
-                break;
+        if (c.type >= 0 && c.color == by &&
+            v.types[static_cast<std::size_t>(c.type)].capture_jump_lut.test(
+                static_cast<std::size_t>(lut_index(o.dx, o.dy))) &&
+            open(from))
+            return true;
+    }
+    const int steps[kDirs] = {v.width, v.width + 1, 1, 1 - v.width, -v.width, -v.width - 1, -1, v.width - 1};
+    for (int d = 0; d < kDirs; ++d) {
+        const std::size_t from_view = v.ray_view[by][static_cast<std::size_t>(d)];
+        const int limit = std::min<int>(v.ray_limit[by][static_cast<std::size_t>(d)],
+                                        v.to_edge[target][static_cast<std::size_t>(d)]);
+        int at = sq;
+        for (int k = 1; k <= limit; ++k) {
+            at += steps[d];
+            const Cell& c = p.cells[static_cast<std::size_t>(at)];
+            if (c.type < 0) continue;
+            if (c.color == by && v.types[static_cast<std::size_t>(c.type)].slide_capture[from_view] >= k) {
+                // die leeren Felder dazwischen muessen fuer diesen Angreifer offen sein
+                bool clear = true;
+                for (int j = 1; j < k && clear; ++j) clear = !closed(sq + j * steps[d], at);
+                if (clear && open(at)) return true;
             }
+            break; // dahinter kommt niemand durch
         }
-        if (clear && open(from)) return true;
     }
     return false;
 }
 
 } // namespace
 
+bool is_attacked(const Variant& v, const Position& p, int sq, Color by, const Zones& zones) {
+    if (!(v.has_blocks || v.has_wards) || !zones.active) return is_attacked(v, p, sq, by);
+    return is_attacked_zoned(v, p, sq, by, [&](int s, int from) { return zones.closed(v, p, s, by, from); });
+}
+
 // Vom Ziel aus rueckwaerts: Wo koennte ein Springer stehen, und wer steht
 // auf jeder Geraden als Erster? Das sieht nur wenige Felder an statt aller.
 bool is_attacked(const Variant& v, const Position& p, int sq, Color by) {
-    if (v.has_blocks || v.has_wards) return is_attacked_scan(v, p, sq, by);
+    if (v.has_blocks || v.has_wards)
+        return is_attacked_zoned(v, p, sq, by, [&](int s, int from) { return is_closed(v, p, s, by, from); });
     const std::size_t target = static_cast<std::size_t>(sq);
     const int tx = v.file_of[target], ty = v.rank_of[target];
     const int forward = (by == WHITE) ? 1 : -1;
@@ -388,15 +454,32 @@ bool in_check(const Variant& v, const Position& p, Color c) {
 }
 
 void attack_squares(const Variant& v, const Position& p, int from, std::vector<int>& out, bool own_pieces_block) {
+    Zones zones;
+    zones.build(v, p);
+    attack_squares(v, p, from, out, own_pieces_block, zones);
+}
+
+void attack_squares(const Variant& v, const Position& p, int from, std::vector<int>& out, bool own_pieces_block,
+                    const Zones& zones) {
+    if ((v.has_blocks || v.has_wards) && !zones.active) { // nicht ausgerechnet: hier nachholen
+        attack_squares(v, p, from, out, own_pieces_block);
+        return;
+    }
     const Cell me = p.cells[static_cast<std::size_t>(from)];
     if (me.empty()) return;
     const PieceType& t = v.types[static_cast<std::size_t>(me.type)];
     const int x = from % v.width, y = from / v.width;
     const int forward = (me.color == WHITE) ? 1 : -1;
     std::bitset<kMaxSquares> seen;
-    const std::bitset<kMaxSquares> walls = walls_for(v, p, from);
+    // Die Waende fuer diese Figur: LEERE Felder, die eine andere Figur sperrt
+    // (fuer beide Teams) oder die eine gegnerische Figur abwehrt. Dort darf
+    // sie weder hin, noch endet ihre Linie dahinter - springen darueber geht.
+    auto walled = [&](int sq) {
+        return zones.active && p.cells[static_cast<std::size_t>(sq)].empty() &&
+               zones.closed(v, p, sq, me.color, from);
+    };
     auto push = [&](int sq) {
-        if (walls.test(static_cast<std::size_t>(sq))) return;
+        if (walled(sq)) return;
         if (!seen.test(static_cast<std::size_t>(sq))) {
             seen.set(static_cast<std::size_t>(sq));
             out.push_back(sq);
@@ -406,7 +489,7 @@ void attack_squares(const Variant& v, const Position& p, int from, std::vector<i
         for (int k = 1; k <= t.slide_capture[static_cast<std::size_t>(d)]; ++k) {
             const int nx = x + k * kDirDx[d], ny = y + k * kDirDy[d] * forward;
             if (!on_board(v, nx, ny)) break;
-            if (walls.test(static_cast<std::size_t>(ny * v.width + nx))) break; // kein Durchkommen
+            if (walled(ny * v.width + nx)) break; // kein Durchkommen
             push(ny * v.width + nx);
             const Cell& there = p.cells[static_cast<std::size_t>(ny * v.width + nx)];
             if (there.empty()) continue;
@@ -422,6 +505,20 @@ void attack_squares(const Variant& v, const Position& p, int from, std::vector<i
 }
 
 void pseudo_moves(const Variant& v, const Position& p, int from, std::vector<Move>& out) {
+    Zones zones;
+    zones.build(v, p);
+    pseudo_moves(v, p, from, out, zones, false);
+}
+
+void pseudo_moves(const Variant& v, const Position& p, int from, std::vector<Move>& out, const Zones& zones,
+                  bool noisy_only) {
+    const bool zoned = v.has_blocks || v.has_wards;
+    if (zoned && !zones.active) { // nicht ausgerechnet: hier nachholen
+        Zones built;
+        built.build(v, p);
+        pseudo_moves(v, p, from, out, built, noisy_only);
+        return;
+    }
     const Cell me = p.cells[static_cast<std::size_t>(from)];
     if (me.empty() || me.color != p.side) return;
     const PieceType& t = v.types[static_cast<std::size_t>(me.type)];
@@ -433,10 +530,14 @@ void pseudo_moves(const Variant& v, const Position& p, int from, std::vector<Mov
     // und Sprung nach vorn) - jeder Zug soll nur einmal erscheinen.
     std::bitset<kMaxSquares> seen_normal;
     bool seen_ep = false;
-    const bool zoned = v.has_blocks || v.has_wards;
-    std::bitset<kMaxSquares> walls;
-    if (zoned) walls = walls_for(v, p, from);
-    auto walled = [&](int sq) { return zoned && walls.test(static_cast<std::size_t>(sq)); }; // nicht hin, nicht durch
+    // Die Waende fuer diese Figur: LEERE Felder, die eine andere Figur sperrt
+    // (fuer beide Teams) oder die eine gegnerische Figur abwehrt. Dort darf
+    // sie weder hin, noch endet ihre Linie dahinter - springen darueber geht.
+    auto walled = [&](int sq) {
+        return zoned && p.cells[static_cast<std::size_t>(sq)].empty() && zones.closed(v, p, sq, me.color, from);
+    };
+
+    const bool plain = t.on_move.when == Change::Never && t.on_capture.when == Change::Never;
 
     auto push = [&](int to, Kind kind) {
         if (walled(to)) return;
@@ -456,6 +557,10 @@ void pseudo_moves(const Variant& v, const Position& p, int from, std::vector<Mov
         // Als was die Figur ankommen darf: -1 = unveraendert. Eine Pflicht beim
         // Schlagen geht allem vor; sonst stehen die erlaubten zur Wahl.
         const bool capture = kind == Kind::EnPassant || !p.cells[static_cast<std::size_t>(to)].empty();
+        if (plain) { // die meisten Figuren verwandeln sich nie
+            if (!noisy_only || capture) out.push_back(m);
+            return;
+        }
         int results[2 * kMaxTypes + 1];
         int count = 0;
         uint32_t listed = 0; // jede Verwandlung nur einmal
@@ -475,6 +580,7 @@ void pseudo_moves(const Variant& v, const Position& p, int from, std::vector<Mov
             if (capture && t.on_capture.when == Change::Optional) add_change(t.on_capture);
         }
         for (int i = 0; i < count; ++i) {
+            if (noisy_only && !capture && results[i] < 0) continue; // sicher ruhig
             m.promo = results[i];
             out.push_back(m);
         }
@@ -500,8 +606,8 @@ void pseudo_moves(const Variant& v, const Position& p, int from, std::vector<Mov
         push(to, Kind::EnPassant);
     };
 
-    // 0) Evolution: auf dem eigenen Feld zur neuen Figur
-    for_each_target(t, t.evolve, [&](int target) {
+    // 0) Evolution: auf dem eigenen Feld zur neuen Figur (immer ruhig)
+    if (!noisy_only) for_each_target(t, t.evolve, [&](int target) {
         Move m;
         m.from = m.to = from;
         m.promo = target;
@@ -571,8 +677,8 @@ void pseudo_moves(const Variant& v, const Position& p, int from, std::vector<Mov
 
     // 4) Rochade: Koenig und Partner noch nie gezogen, dazwischen alles frei,
     //    Koenig weder im Schach noch ueber bedrohte Felder. Der Partner
-    //    landet auf dem zuletzt ueberquerten Feld.
-    if (t.royal && !me.moved) {
+    //    landet auf dem zuletzt ueberquerten Feld. (Immer ruhig.)
+    if (t.royal && !me.moved && !noisy_only) {
         const Color enemy = other(me.color);
         bool checked_origin = false, origin_attacked = false;
         for (int d : {-1, 1}) {
@@ -588,12 +694,12 @@ void pseudo_moves(const Variant& v, const Position& p, int from, std::vector<Mov
             if (std::abs(rx - x) < v.castle_step) continue;
             if (!checked_origin) {
                 checked_origin = true;
-                origin_attacked = is_attacked(v, p, from, enemy);
+                origin_attacked = is_attacked(v, p, from, enemy, zones);
             }
             if (origin_attacked) break;
             bool safe = true;
             for (int k = 1; k <= v.castle_step && safe; ++k)
-                safe = !is_attacked(v, p, y * v.width + x + k * d, enemy);
+                safe = !is_attacked(v, p, y * v.width + x + k * d, enemy, zones);
             if (!safe) continue;
             Move m;
             m.from = from;
@@ -604,10 +710,10 @@ void pseudo_moves(const Variant& v, const Position& p, int from, std::vector<Mov
             // Der Weg zwischen beiden und beide Zielfelder muessen offen sein; die
             // zwei, die ziehen, sperren dabei nicht
             const Color side = static_cast<Color>(me.color);
-            bool walled_in = is_closed(v, p, m.to, side, from, m.partner_from) ||
-                             is_closed(v, p, m.partner_to, side, from, m.partner_from);
+            bool walled_in = zones.closed(v, p, m.to, side, from, m.partner_from) ||
+                             zones.closed(v, p, m.partner_to, side, from, m.partner_from);
             for (int s = x + d; s != rx && !walled_in; s += d)
-                walled_in = is_closed(v, p, y * v.width + s, side, from, m.partner_from);
+                walled_in = zones.closed(v, p, y * v.width + s, side, from, m.partner_from);
             if (walled_in) continue;
             out.push_back(m);
         }
@@ -663,29 +769,49 @@ Position apply_move(const Variant& v, const Position& p, const Move& m) {
     return next;
 }
 
-void legal_moves_from(const Variant& v, const Position& p, int from, std::vector<Move>& out) {
-    std::vector<Move> pseudo;
-    pseudo_moves(v, p, from, pseudo);
+namespace {
+
+void legal_from(const Variant& v, const Position& p, int from, std::vector<Move>& out, const Zones& zones,
+                std::vector<Move>& pseudo) {
+    pseudo.clear();
+    pseudo_moves(v, p, from, pseudo, zones);
     for (const Move& m : pseudo)
         if (!in_check(v, apply_move(v, p, m), p.side)) out.push_back(m);
 }
 
+} // namespace
+
+void legal_moves_from(const Variant& v, const Position& p, int from, std::vector<Move>& out) {
+    Zones zones;
+    zones.build(v, p);
+    std::vector<Move> pseudo;
+    legal_from(v, p, from, out, zones, pseudo);
+}
+
+// Die Zonen der Stellung nur einmal fuer alle Figuren ausrechnen
 std::vector<Move> legal_moves(const Variant& v, const Position& p) {
-    std::vector<Move> out;
+    std::vector<Move> out, pseudo;
+    Zones zones;
+    zones.build(v, p);
     const int squares = v.width * v.height;
-    for (int sq = 0; sq < squares; ++sq) legal_moves_from(v, p, sq, out);
+    for (int sq = 0; sq < squares; ++sq) {
+        const Cell& c = p.cells[static_cast<std::size_t>(sq)];
+        if (c.type >= 0 && c.color == p.side) legal_from(v, p, sq, out, zones, pseudo);
+    }
     return out;
 }
 
 Status status(const Variant& v, const Position& p) {
     const int squares = v.width * v.height;
     bool has_piece = false;
-    std::vector<Move> moves;
+    std::vector<Move> moves, pseudo;
+    Zones zones;
+    zones.build(v, p);
     for (int sq = 0; sq < squares; ++sq) {
         const Cell& c = p.cells[static_cast<std::size_t>(sq)];
         if (c.empty() || c.color != p.side) continue;
         has_piece = true;
-        legal_moves_from(v, p, sq, moves);
+        legal_from(v, p, sq, moves, zones, pseudo);
         if (!moves.empty()) return Status::Ongoing;
     }
     if (!has_piece) return Status::NoPieces;

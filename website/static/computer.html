@@ -43,7 +43,8 @@ select{padding:6px 8px;border-radius:8px}
     <aside>
       <h2 id="title">Gegen den Computer</h2>
       <div id="opponent" hidden></div>
-      <a class="info-button" id="infoLink" href="/info" hidden><span class="mark" aria-hidden="true">✦</span><span><strong>Figuren entdecken</strong><small>Wie stark ist jede Figur? Wohin zieht sie am liebsten? Das hat der Computer gelernt – lies es vor deiner ersten Partie.</small></span></a>
+      <a class="info-button" id="infoLink" href="/info" hidden><span class="mark" aria-hidden="true">✦</span><span><strong><span class="desk-only">Figuren entdecken</span><span class="mob-only">Spiel-Tipps</span></strong><small>Wie stark ist jede Figur? Wohin zieht sie am liebsten? Das hat der Computer gelernt – lies es vor deiner ersten Partie.</small></span></a>
+      <div id="blindBox"></div>
       <div id="status" aria-live="polite" hidden></div>
       <p class="expiry" id="expiry" hidden></p>
 
@@ -53,7 +54,7 @@ select{padding:6px 8px;border-radius:8px}
           <select id="color"><option value="w">Weiß</option><option value="b">Schwarz</option><option value="r">Zufall</option></select>
         </label>
         <label id="levelLabel">Spielstufe
-          <select id="level"><option value="anfaenger">Anfänger</option><option value="mittel" selected>Mittel</option><option value="stark">Stark</option></select>
+          <select id="level"></select>
         </label>
         <p class="hint" id="levelHint"></p>
         <p class="hint" id="otherGame" hidden></p>
@@ -67,7 +68,7 @@ select{padding:6px 8px;border-radius:8px}
         <button type="button" class="btn small" id="flip">Brett drehen</button>
         <button type="button" class="btn" id="again">Neue Partie</button>
       </div>
-      <p class="hint" id="legend" hidden><b>Rot</b>: Schlaglinien der angeklickten Figur (eigene Figuren halten sie nicht auf) · ● dorthin darf sie jetzt ziehen · ◯ das kann sie jetzt schlagen<span class="legend-ext" hidden></span></p>
+      <p class="hint" id="legend" hidden><span>● Zielfeld · rot = schlagbar</span><span class="legend-ext" hidden></span></p>
       <section class="panel" id="historyPanel" hidden>
         <h2>Züge</h2>
         <div id="history"></div>
@@ -94,6 +95,8 @@ const wanted = +new URLSearchParams(location.search).get('game') || 0;
 let game = null;        // laufende oder gerade beendete Partie
 let busy = false;       // eine Anfrage laeuft
 let thinking = false;
+let pausedForCompute = false;
+let retryTimer = null;   // wartet auf wieder verfuegbare Rechenleistung
 let lastAnswer = null;  // Suchtiefe und Bewertung des letzten Computerzugs
 
 const board = VariantBoard({
@@ -104,6 +107,7 @@ const board = VariantBoard({
 });
 
 const url = action => '/api/variant-engine/' + game.id + '/' + action;
+Site.ready.then(() => Site.blindToggle($('blindBox'), on => board.setBlind(on)));
 const review = GameReview({
   bar:$('review'),
   load: ply => Site.request(url('at/' + ply)),
@@ -138,10 +142,19 @@ async function think(){
   render();
   try{
     const answer = await Site.request(url('think'), { ply: game.ply });
+    pausedForCompute = false;
     lastAnswer = answer;
     show(answer);
   }catch(e){
-    $('error').textContent = e.message + ' – ' + t('„Neu laden“ versucht es noch einmal.');
+    if (e.code === 'no_compute'){
+      // kein Rechner da: die Partie pausiert, wir fragen regelmaessig wieder nach
+      $('error').textContent = '';
+      pausedForCompute = true;
+      clearTimeout(retryTimer);
+      retryTimer = setTimeout(() => { retryTimer = null; think(); }, 8000);
+    } else{
+      $('error').textContent = e.message + ' – ' + t('„Neu laden“ versucht es noch einmal.');
+    }
   }
   thinking = false;
   busy = false;
@@ -190,8 +203,8 @@ function render(){
     $('title').textContent = game.color === 'w' ? t('{game} – du spielst Weiß', { game:game.game })
                                                 : t('{game} – du spielst Schwarz', { game:game.game });
     $('opponent').hidden = false;
-    $('opponent').textContent = t('Computer:') + ' ' + (game.level_name ? I18N.server(game.level_name) + ' · ' : '') +
-      I18N.server(game.engine.label);
+    $('opponent').textContent = t('Computer:') + ' ' + (game.level_name ? I18N.server(game.level_name) +
+      (game.engine_elo ? ' (Elo ' + game.engine_elo + ')' : '') + ' · ' : '') + I18N.server(game.engine.label);
     const box = $('history');
     if (!game.history.length) box.textContent = t('Noch keine Züge.');
     else clickableMoves(box, game.history.map(entry => I18N.moveText(entry, game.game)), review);
@@ -210,8 +223,11 @@ function renderStatus(){
     const outcome = game.status === 'expired' ? t('Partie wegen Inaktivität beendet.') :
       game.status !== 'finished' ? t('Partie beendet.') :
       !game.winner ? t('Remis') : game.winner === game.color ? t('Du hast gewonnen!') : t('Der Computer hat gewonnen.');
-    text = outcome + (game.status === 'finished' ? ' (' + Site.reason(game.reason) + ')' : '');
+    text = outcome + (game.status === 'finished' ? ' (' + Site.reason(game.reason) + ')' : '') +
+      (game.rated && game.delta !== null && game.delta !== undefined ? ' ' + t('Elo {change}', { change:(game.delta >= 0 ? '+' : '') + game.delta }) : '');
     className = 'over' + (game.winner === game.color ? ' won' : '');
+  } else if (pausedForCompute){
+    text = t('⏸ Die Rechenleistung ist gerade nicht verfügbar. Die Partie ist pausiert und läuft nicht ab – es geht automatisch weiter.');
   } else if (thinking){
     text = t('Der Computer denkt …');
   } else if (game.state.turn !== game.color){
@@ -247,7 +263,6 @@ async function startGame(){
   busy = true;
   $('error').textContent = '';
   try{
-    try{ localStorage.setItem('tomateto.level', $('level').value); }catch(e){ /* nur Komfort */ }
     const created = await Site.request('/api/variant-engine',
       { variant_id: wanted, color: $('color').value, level: $('level').value });
     $('setup').hidden = true;
@@ -268,22 +283,27 @@ const wait = Waitlist({
   request: () => ({ kind:'variant', variant_id:wanted, color:$('color').value, level:$('level').value }),
   onReady: startGame
 });
-const LEVEL_HINTS = {
-  anfaenger: t('Sieht jeden Zug nur kurz voraus und wählt auch mal einen schwächeren – gut zum Kennenlernen.'),
-  mittel: t('Rechnet drei Halbzüge weit und patzt selten grob – für Fortgeschrittene.'),
-  stark: t('Rechnet 5 Sekunden je Zug mit voller Suche.')
-};
+let levels = [];
 let levelsOffered = true;   // ein aelterer Server kennt keine Spielstufen
 function showLevel(){
   $('levelLabel').hidden = $('levelHint').hidden = !levelsOffered;
-  $('levelHint').textContent = LEVEL_HINTS[$('level').value];
+  const chosen = levels.find(l => l.id === $('level').value);
+  $('levelHint').textContent = chosen ? t('Elo {elo}: gewertet wie ein Spieler – wer gewinnt, gewinnt Elo. „Zug zurück“ macht die Partie ungewertet.', { elo:chosen.elo }) : '';
 }
-$('level').addEventListener('change', showLevel);
-try{
-  const saved = localStorage.getItem('tomateto.level');
-  if (LEVEL_HINTS[saved]) $('level').value = saved;
-}catch(e){ /* nur Komfort */ }
-showLevel();
+function fillLevels(list){
+  levels = list.filter(l => l.elo);
+  const select = $('level');
+  select.textContent = '';
+  for (const l of levels)
+    select.appendChild(new Option(t('Stufe {n} – {name} (Elo {elo})', { n:l.id.slice(1), name:I18N.server(l.name), elo:l.elo }), l.id));
+  const params = new URLSearchParams(location.search);
+  const rating = +params.get('rating') || (Site.user && !Site.user.guest ? Site.user.rating : 0);
+  let saved = ''; try{ saved = localStorage.getItem('tomateto.level2') || ''; }catch(e){ /* nur Komfort */ }
+  const nearest = rating && levels.length ? levels.reduce((a, b) => Math.abs(b.elo - rating) < Math.abs(a.elo - rating) ? b : a).id : 'l4';
+  select.value = levels.some(l => l.id === saved) && !params.get('rating') ? saved : nearest;
+  showLevel();
+}
+$('level').addEventListener('change', () => { showLevel(); try{ localStorage.setItem('tomateto.level2', $('level').value); }catch(e){ /* nur Komfort */ } });
 $('undo').addEventListener('click', () => act('undo', {}));
 // Aufgeben erst beim zweiten Klick.
 $('resign').addEventListener('click', () => {
@@ -316,7 +336,7 @@ Site.expiryClock($('expiry'), () => game && game.status === 'active' && !busy ? 
 
 (async function start(){
   await Site.ready;
-  if (!Site.user){ location.href = Site.loginUrl(); return; }
+  if (!Site.user){ Site.loginNeeded(t('Melde dich an, um gegen die Engine zu spielen.')); return; }
   const running = await resume();
   if (running && (!wanted || running.variant_id === wanted)){
     show(running);
@@ -332,12 +352,18 @@ Site.expiryClock($('expiry'), () => game && game.status === 'active' && !busy ? 
     $('opponent').hidden = false;
     $('opponent').textContent = t('Computer:') + ' ' + I18N.server(info.engine.label);
     levelsOffered = !!info.levels;
+    if (info.levels) fillLevels(info.levels);
     $('infoLink').hidden = !info.insights;
     $('infoLink').href = '/info?game=' + wanted;
     showLevel();
     showSetup(running);
+    if (new URLSearchParams(location.search).get('auto') === '1') startGame();
   }catch(e){ $('error').textContent = e.message; }
 })();
+</script>
+<script>
+// Handy: der Spiel-Tipps-Knopf steht ueberall direkt unter dem Brett
+if (matchMedia('(max-width: 760px)').matches){ const board = document.querySelector('.board-box'), tips = document.getElementById('infoLink'); if (board && tips) board.after(tips); }
 </script>
 </body>
 </html>

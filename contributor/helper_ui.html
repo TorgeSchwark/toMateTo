@@ -1,0 +1,175 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ToMateTo-Helfer</title>
+<style>
+:root{color-scheme:dark;--bg:#0e1a12;--panel:#17261c;--line:#2c4333;--paper:#f3efe3;--muted:#a9b8ac;--tomato:#d94b3d;--gold:#e5b94a;--green:#1f7a4d}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--paper);font:17px/1.45 system-ui,Segoe UI,sans-serif}
+main{max-width:640px;margin:0 auto;padding:20px 16px 60px}
+h1{margin:0 0 4px;font-size:1.7rem}h1 b{color:var(--tomato)}h1 i{font-style:normal;color:var(--gold)}
+.sub{color:var(--muted);margin:0 0 18px}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:18px;margin-bottom:14px}
+.card h2{margin:0 0 8px;font-size:1.15rem}
+.num{display:inline-grid;place-items:center;width:28px;height:28px;border-radius:50%;background:var(--gold);color:#000;font-weight:700;margin-right:8px}
+button,select,input{font:inherit;border-radius:10px;border:1px solid var(--line);background:#0f1c14;color:var(--paper);padding:11px 14px}
+button{cursor:pointer}
+button.primary{background:var(--tomato);border-color:var(--tomato);color:#fff;font-weight:700}
+button.big{width:100%;padding:15px;font-size:1.1rem}
+button:disabled{opacity:.5;cursor:default}
+.row{display:flex;gap:10px;flex-wrap:wrap;align-items:center}
+.code{font:700 2.4rem ui-monospace,Consolas,monospace;letter-spacing:.12em;text-align:center;background:#0f1c14;border-radius:12px;padding:14px;margin:10px 0}
+.muted{color:var(--muted)}
+.err{background:var(--tomato);color:#fff;border-radius:10px;padding:10px 14px;margin-bottom:14px}
+.bar{height:16px;border-radius:8px;background:#0f1c14;overflow:hidden;margin:10px 0}
+.bar div{height:100%;background:var(--green);width:0;transition:width .4s}
+.tiles{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin:10px 0}
+.tile{background:#0f1c14;border-radius:10px;padding:10px;text-align:center}
+.tile b{display:block;font-size:1.6rem}
+.thanks{background:var(--green);border-radius:14px;padding:26px 18px;text-align:center}
+.thanks .party{font-size:3rem}
+.thanks h2{margin:6px 0;font-size:1.6rem}
+[hidden]{display:none!important}
+label{display:block;margin:10px 0 4px;color:var(--muted)}
+select,input{width:100%}
+</style>
+</head>
+<body>
+<main>
+  <h1>To<b>Mate</b>To <i>Helfer</i></h1>
+  <p class="sub">Dein Computer erzeugt Rätsel für alle – du musst nur ein paar Mal klicken.</p>
+  <div class="err" id="err" hidden role="alert"></div>
+
+  <!-- 1 Verbinden -->
+  <section class="card" id="stepConnect">
+    <h2><span class="num">1</span>Mit deinem Konto verbinden</h2>
+    <div id="connectIdle">
+      <p class="muted">Du brauchst ein Konto auf der Website. Ein Passwort musst du hier nicht eingeben.</p>
+      <button class="primary big" id="connectBtn">Verbinden</button>
+    </div>
+    <div id="connectWait" hidden>
+      <p>Auf der Website hat sich eine Seite geöffnet. Melde dich dort an und gib diesen Code ein:</p>
+      <div class="code" id="codeBox"></div>
+      <p class="muted">Die Seite hat sich nicht geöffnet? <a id="codeLink" target="_blank" style="color:var(--gold)">Hier klicken</a>. Ich warte …</p>
+    </div>
+    <div id="connectDone" hidden>
+      <p>✓ Verbunden als <b id="userName"></b>. <button id="disconnectBtn" style="padding:4px 10px;font-size:.85rem">Trennen</button></p>
+    </div>
+  </section>
+
+  <!-- 2 Auswählen -->
+  <section class="card" id="stepChoose" hidden>
+    <h2><span class="num">2</span>Was möchtest du erzeugen?</h2>
+    <label for="game">Spiel</label>
+    <select id="game"></select>
+    <label for="kind">Aufgabe</label>
+    <select id="kind">
+      <option value="puzzles">Rätsel erzeugen</option>
+      <option value="t" disabled>Turnier-Partien (kommt bald)</option>
+      <option value="n" disabled>Engine trainieren (kommt bald)</option>
+    </select>
+    <label for="minutes">Wie lange darf der Rechner suchen?</label>
+    <select id="minutes">
+      <option value="5">5 Minuten</option>
+      <option value="15" selected>15 Minuten</option>
+      <option value="30">30 Minuten</option>
+      <option value="60">1 Stunde</option>
+      <option value="120">2 Stunden</option>
+    </select>
+    <p class="muted" id="gameInfo"></p>
+    <button class="primary big" id="startBtn">Starten</button>
+  </section>
+
+  <!-- 3 Arbeit -->
+  <section class="card" id="stepWork" hidden>
+    <h2><span class="num">3</span><span id="workTitle">Der Rechner arbeitet …</span></h2>
+    <p class="muted" id="workMsg"></p>
+    <div class="bar"><div id="barFill"></div></div>
+    <div class="tiles">
+      <div class="tile"><b id="foundN">0</b>Rätsel gefunden</div>
+      <div class="tile"><b id="leftN">–</b>Zeit übrig</div>
+      <div class="tile"><b id="sentN">0</b>angenommen</div>
+    </div>
+    <div class="row">
+      <button class="primary" id="finishBtn" style="flex:1">Fertig – jetzt absenden</button>
+    </div>
+    <p class="muted">Du kannst dieses Fenster offen lassen und etwas anderes tun.</p>
+  </section>
+
+  <!-- 4 Absenden -->
+  <section class="card" id="stepSend" hidden>
+    <h2><span class="num">4</span>Absenden</h2>
+    <p><b id="readyN">0</b> Rätsel sind bereit. Der Server prüft jedes einzelne noch einmal.</p>
+    <button class="primary big" id="sendBtn">Absenden</button>
+    <p class="muted" style="margin-top:10px"><button id="discardBtn" style="padding:4px 10px;font-size:.85rem">Verwerfen</button></p>
+  </section>
+
+  <!-- 5 Danke -->
+  <section class="thanks" id="stepDone" hidden>
+    <div class="party">🎉</div>
+    <h2>Danke! <span id="doneN">0</span> Rätsel sind angenommen.</h2>
+    <p id="doneInfo"></p>
+    <p>Du hast insgesamt <b id="totalN">0</b> Rätsel beigetragen. Sie stehen jetzt für alle auf der Website.</p>
+    <button class="big" id="againBtn">Noch mehr erzeugen</button>
+  </section>
+</main>
+
+<script>
+'use strict';
+const TOKEN = '__TOKEN__';
+const $ = id => document.getElementById(id);
+async function api(path, body){
+  const r = await fetch(path, { method: body === undefined ? 'GET' : 'POST', headers: { 'X-Helper-Token': TOKEN, 'Content-Type': 'application/json' },
+    body: body === undefined ? undefined : JSON.stringify(body) });
+  return r.json();
+}
+let last = null;
+function fmt(s){ return Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0'); }
+function draw(s){
+  last = s;
+  const j = s.job;
+  $('err').hidden = !j.error;
+  $('err').textContent = j.error || '';
+  $('connectIdle').hidden = s.connected || !!s.pair;
+  $('connectWait').hidden = !s.pair;
+  $('connectDone').hidden = !s.connected;
+  if (s.pair){ $('codeBox').textContent = s.pair.code; $('codeLink').href = s.pair.url; }
+  $('userName').textContent = s.user;
+  const busy = ['checking', 'working'].includes(j.phase);
+  $('stepChoose').hidden = !s.connected || j.phase !== 'idle';
+  $('stepWork').hidden = !busy;
+  $('stepSend').hidden = !['ready', 'sending'].includes(j.phase);
+  $('stepDone').hidden = j.phase !== 'done';
+  if (!$('stepChoose').hidden && $('game').options.length !== s.games.length){
+    $('game').textContent = '';
+    for (const g of s.games) $('game').appendChild(new Option(g.name + ' (' + g.puzzles + ' Rätsel vorhanden)', g.name));
+  }
+  $('workTitle').textContent = j.phase === 'checking' ? 'Prüfe diesen Rechner …' : 'Der Rechner sucht Rätsel …';
+  $('workMsg').textContent = j.message || '';
+  $('foundN').textContent = j.found;
+  $('leftN').textContent = j.phase === 'working' ? fmt(j.left) : '–';
+  $('sentN').textContent = j.sent;
+  $('barFill').style.width = Math.min(100, Math.round(100 * j.found / Math.max(1, j.target))) + '%';
+  $('finishBtn').disabled = j.phase !== 'working' || j.found === 0;
+  $('readyN').textContent = j.found;
+  $('sendBtn').disabled = j.phase === 'sending';
+  $('sendBtn').textContent = j.phase === 'sending' ? (j.message || 'Sende …') : 'Absenden';
+  $('doneN').textContent = j.sent;
+  $('totalN').textContent = j.total;
+  $('doneInfo').textContent = j.rejected ? j.rejected + ' Rätsel hat der Server aussortiert (' + (j.reasons || []).join(', ') + ') – das ist normal.' : 'Alle wurden angenommen.';
+}
+async function tick(){ try{ draw(await api('/api/state')); }catch(e){} }
+$('connectBtn').onclick = async () => draw(await api('/api/connect', {}));
+$('disconnectBtn').onclick = async () => draw(await api('/api/disconnect', {}));
+$('startBtn').onclick = async () => draw(await api('/api/start', { game: $('game').value, minutes: +$('minutes').value, count: 60 }));
+$('finishBtn').onclick = async () => draw(await api('/api/finish', {}));
+$('sendBtn').onclick = async () => draw(await api('/api/submit', {}));
+$('discardBtn').onclick = async () => { if (confirm('Die gefundenen Rätsel wirklich verwerfen?')) draw(await api('/api/reset', {})); };
+$('againBtn').onclick = async () => draw(await api('/api/reset', {}));
+setInterval(tick, 1000);
+tick();
+</script>
+</body>
+</html>

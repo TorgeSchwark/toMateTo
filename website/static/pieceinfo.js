@@ -229,12 +229,12 @@ window.PieceInfo = (() => {
           infinite = distance === radius && (m === Infinity || c === Infinity);
         }
         const jump = jumps.get(dx + ',' + dy);
-        if (move) square.classList.add('dot');
-        else if (jump && jump[2]) square.classList.add('jump');
+        if (move || capture || (jump && (jump[2] || jump[3]))) square.classList.add('dot');
         if (capture || (jump && jump[3])) square.classList.add('attack');
         if (infinite) square.classList.add('inf');
         if (closed.has(dx + ',' + dy)) square.classList.add('closed');
-        if (warded.has(dx + ',' + dy)) square.classList.add('warded');
+        // Schild in der Farbe des Teams dieser Figur (wie auf dem Brett)
+        if (warded.has(dx + ',' + dy)) square.classList.add('warded', 'team-' + color);
         grid.appendChild(square);
       }
     }
@@ -251,7 +251,7 @@ window.PieceInfo = (() => {
     if (!target) return;
     target.textContent = '';
     if (!chosen){
-      target.appendChild(node('p', t('Klicke eine Figur an. Auf dem Brett siehst du ihre Schlaglinien (rot) und ihre möglichen Züge, hier darunter, was sie grundsätzlich darf.'), 'hint'));
+      target.appendChild(node('p', t('Klicke eine Figur an: Das Brett zeigt ihre möglichen Züge, hier darunter steht, was sie grundsätzlich darf.'), 'hint desk-only'));
       return;
     }
     const cell = state.cells[square];
@@ -263,7 +263,7 @@ window.PieceInfo = (() => {
     const icon = node('span', undefined, 'icon');
     icon.innerHTML = pieceSVG(piece.image, color);
     const title = node('div');
-    title.append(node('strong', piece.name), node('span', ' (' + (color === 'w' ? t('Weiß') : t('Schwarz')) + ')'));
+    title.append(node('strong', piece.name));
     head.append(icon, title);
 
     const attacked = state.attacks[square] || [];
@@ -277,13 +277,6 @@ window.PieceInfo = (() => {
     // "bedroht" zaehlt nur echte Bedrohungen (attacks), nicht die roten Linien,
     // die auch hinter eigenen Figuren weitergehen.
     if (victims) now.push(victims === 1 ? t('Sie bedroht gerade 1 Gegner.') : t('Sie bedroht gerade {n} Gegner.', { n:victims }));
-    if (cell && chosen.own && state.status === 'ongoing' && !over){
-      const own = new Set(chosen.targets.filter(m => state.cells[m[1]] && state.cells[m[1]][1] === cell[1]).map(m => m[1])).size;
-      if (own) now.push(own === 1 ? t('Sie kann jetzt 1 eigene Figur schlagen (gestrichelter Ring).')
-                        : t('Sie kann jetzt {n} eigene Figuren schlagen (gestrichelter Ring).', { n:own }));
-    }
-    now.push(t('Rot auf dem Brett: ihre Schlaglinien – wo sie von hier aus grundsätzlich schlagen kann.'));
-    // Was vom ersten Zug abhaengt
     if (piece.pawn && piece.double_step) now.push(moved ? t('Doppelschritt: vorbei, sie hat schon gezogen.') : t('Doppelschritt: noch möglich.'));
     if (piece.royal && def.pieces.some(p => p.castle_partner)) now.push(moved ? t('Rochade: nicht mehr, er hat schon gezogen.') : t('Rochade: noch nicht verspielt.'));
     if (piece.castle_partner) now.push(moved ? t('Rochade: nicht mehr, sie hat schon gezogen.') : t('Rochade: noch nicht verspielt.'));
@@ -292,14 +285,13 @@ window.PieceInfo = (() => {
     for (const line of [...slideRules(def, piece, flipped), ...jumpRules(piece, flipped), ...specialRules(def, piece)])
       rules.appendChild(node('li', line));
 
-    const general = node('div', undefined, 'info-general');
-    general.append(diagram(def, piece, color, flipped), rules);
+    const more = node('div', undefined, 'desk-only');   // ausfuehrlich nur am PC
+    more.append(node('h3', t('Jetzt auf dem Brett')), node('p', now.join(' ')),
+                node('h3', t('Das darf diese Figur grundsätzlich')), rules, node('p', legend(piece), 'hint'));
 
-    target.append(head, node('h3', t('Jetzt auf dem Brett')), node('p', now.join(' ')),
-                  node('h3', t('Das darf diese Figur grundsätzlich')), general,
-                  node('p', t('Zugbild: ● ziehen · ◆ Sprung · rot = schlagen · ∞ beliebig weit') +
-                    (piece.blocks ? ' · ' + t('schraffiert = Sperrfeld') : '') +
-                    (piece.wards ? ' · ' + t('Schild = Abwehrfeld') : ''), 'hint'));
+    const traits = node('div', undefined, 'traits');
+    for (const [on, text] of traitList(def, piece)) if (on) traits.appendChild(node('span', text, 'badge'));
+    target.append(head, diagram(def, piece, color, flipped), traits, more);
 
     // Wozu sie werden kann: die neue Figur steht oft gar nicht auf dem Brett
     const shown = new Set();
@@ -307,9 +299,23 @@ window.PieceInfo = (() => {
       if (!change || change.to === 'any' || shown.has(change.to)) continue;
       shown.add(change.to);
       const into = def.pieces[change.to];
-      target.append(node('h3', t('Das kann {piece} (nach der Verwandlung)', { piece:into.name })), card(def, into),
-                    node('p', legend(into), 'hint'));
+      const after = card(def, into);
+      after.classList.add('desk-only');   // Handy: ohne Erklaerung
+      target.append(node('h3', t('Das kann {piece} (nach der Verwandlung)', { piece:into.name }), 'desk-only'), after,
+                    node('p', legend(into), 'hint desk-only'));
     }
+  }
+
+  // Eigenschaften der Figur (Doppelschritt, en passant, Rochade ...)
+  function traitList(def, piece){
+    const into = change => !change ? '' : change.to === 'any' ? t('beliebig') : def.pieces[change.to].name;
+    return [[piece.royal, t('König')], [piece.castle_partner, t('Rochade')], [piece.pawn, t('Bauer')],
+            [piece.double_step, t('Doppelschritt')], [piece.en_passant, 'en passant'], [piece.promotion, t('Promotion')],
+            [piece.capture_own, t('schlägt auch Eigene')],
+            [piece.transform_capture, t('beim Schlagen → {piece}', { piece:into(piece.transform_capture) })],
+            [piece.transform_move, t('beim Ziehen → {piece}', { piece:into(piece.transform_move) })],
+            [piece.evolve, t('entwickelt sich → {piece}', { piece:into(piece.evolve) })],
+            [piece.blocks, t('sperrt Felder')], [piece.wards, t('wehrt Felder ab')]];
   }
 
   /* ---------------- ohne Brett (Info-Seite) ---------------- */
@@ -323,7 +329,7 @@ window.PieceInfo = (() => {
     return box;
   }
 
-  const legend = piece => t('Zugbild: ● ziehen · ◆ Sprung · rot = schlagen · ∞ beliebig weit') +
+  const legend = piece => t('● Zielfeld · rot = schlagen · ∞ beliebig weit') +
     (piece.blocks ? ' · ' + t('schraffiert = Sperrfeld') : '') + (piece.wards ? ' · ' + t('Schild = Abwehrfeld') : '');
 
   // Was die Figur vom Feld (x, y) aus auf einem leeren Brett erreicht, aus

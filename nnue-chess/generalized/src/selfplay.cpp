@@ -5,6 +5,8 @@
 //            [--random-move 0.05] [--opening-min 2] [--opening-max 10]
 //            [--per-game 60] [--seed 1] [--moves 0] [--policy fokus.pol]
 //            [--search standard]   (Suchverfahren, siehe search.h)
+//            [--adjudicate 2500]   (Partie werten, wenn 5 Halbzuege lang
+//                                   |Wert| darueber liegt; 0 = nie)
 //
 // --moves N schreibt zusaetzlich bis zu N Lehrerzuege je Partie nach
 // PRAEFIX.moves (Training des Fokus-Netzes). --policy: das Fokus-Netz hilft
@@ -47,6 +49,7 @@ struct Options {
     int threads = 4, per_game = 60, opening_min = 2, opening_max = 10;
     uint64_t nodes = 4000, seed = 1;
     double random_move = 0.05;
+    int adjudicate = 2500; // siehe GameSetup::adjudicate_score
 };
 
 [[noreturn]] void fail(const std::string& problem) {
@@ -99,6 +102,7 @@ int main(int argc, char** argv) {
         else if (a == "--moves") o.moves = std::stoi(v);
         else if (a == "--policy") o.policy = v;
         else if (a == "--search") o.search = v;
+        else if (a == "--adjudicate") o.adjudicate = std::stoi(v);
         else fail("unknown option " + a);
     }
     if (o.game.empty() || o.out.empty() || (o.net.empty() && !o.hand)) fail("need --game, --out and --net or --hand");
@@ -162,7 +166,7 @@ int main(int argc, char** argv) {
             setup.white = setup.black = &searcher;
             setup.limits.max_nodes = o.nodes;
             setup.max_plies = max_plies;
-            setup.adjudicate_score = 2500; // erst bei klar entschiedenen Stellungen abbrechen
+            setup.adjudicate_score = o.adjudicate; // klar entschiedene Partien nicht ausspielen
             setup.random_move = o.random_move;
             int plies = 0;
             setup.plies_played = &plies;

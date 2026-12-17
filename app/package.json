@@ -1,0 +1,14 @@
+{
+  "name": "tomateto-app",
+  "private": true,
+  "version": "0.1.0",
+  "scripts": {
+    "sync": "node -e \"require('fs').cpSync('../website/static','www',{recursive:true})\" && npx cap sync"
+  },
+  "dependencies": {
+    "@capacitor/android": "^6.0.0",
+    "@capacitor/cli": "^6.0.0",
+    "@capacitor/core": "^6.0.0",
+    "@capacitor/ios": "^6.0.0"
+  }
+}

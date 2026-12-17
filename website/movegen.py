@@ -1,18 +1,42 @@
 """Zugriff auf den allgemeinen Zuggenerator (variant_movegen, Programm vmg_cli).
 
-Pro Anfrage wird das Programm einmal gestartet (wenige Millisekunden). So gibt
-es keinen Zustand, der haengen bleiben kann, und eine neue Version des
-Programms gilt sofort - ohne Neustart der Website.
+Pro neuer Anfrage wird das Programm einmal gestartet (wenige Millisekunden). So
+gibt es keinen Zustand, der haengen bleiben kann, und eine neue Version des
+Programms gilt sofort - ohne Neustart der Website. Die letzten Antworten bleiben
+im Speicher: dieselbe Anfrage startet nichts mehr.
 """
 
 from __future__ import annotations
 
+import collections
 import json
+import os
 import re
 import subprocess
+import threading
 from pathlib import Path
 
 START_FEN = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1"
+CACHE_BYTES = 8_000_000  # Anfragen und Antworten, die im Speicher bleiben
+
+
+def random_960_fen(rng=None) -> str:
+    """Chess960: Grundreihe gemischt (Laeufer auf verschiedenfarbigen Feldern, Koenig
+    zwischen den Tuermen), beide Seiten gleich. Rochade ist hier ausgeschaltet."""
+    import random
+    rng = rng or random.SystemRandom()
+    row = [""] * 8
+    row[rng.choice((0, 2, 4, 6))] = "b"
+    row[rng.choice((1, 3, 5, 7))] = "b"
+    free = [i for i in range(8) if not row[i]]
+    row[free.pop(rng.randrange(len(free)))] = "q"
+    for i, piece in zip(sorted(rng.sample(free, 2)), ("n", "n")):
+        row[i] = piece
+    left = [i for i in range(8) if not row[i]]
+    for i, piece in zip(left, "rkr"):
+        row[i] = piece
+    black = "".join(row)
+    return f"{black}/pppppppp/8/8/8/8/PPPPPPPP/{black.upper()} w - - 0 1"
 
 _FEN_FIELD = re.compile(r"[A-Za-z0-9/\-]+")
 _UCI_MOVE = re.compile(r"[a-h][1-8][a-h][1-8][qrbn]?")
@@ -48,8 +72,25 @@ class Movegen:
     def __init__(self, binary: Path, timeout: float = 10.0):
         self.binary = Path(binary)
         self.timeout = timeout
+        self._cache: collections.OrderedDict = collections.OrderedDict()  # Anfrage -> Antworttext
+        self._cached = 0
+        self._lock = threading.Lock()
 
     def run(self, request: str) -> dict:
+        # Die Antwort haengt nur an der Anfrage (und am Programm). Dieselbe Stellung
+        # fragen beide Spieler, beim Zug und bei jedem neuen Laden - dafuer nicht
+        # jedes Mal neu starten.
+        try:
+            stamp = os.stat(self.binary)
+        except OSError as error:
+            raise MovegenUnavailable(f"cannot start {self.binary}: {error}")
+        key = (stamp.st_ino, stamp.st_mtime_ns, stamp.st_size, request)
+        with self._lock:
+            text = self._cache.get(key)
+            if text is not None:
+                self._cache.move_to_end(key)
+        if text is not None:
+            return json.loads(text)  # jeder Aufrufer bekommt seine eigene Kopie
         try:
             done = subprocess.run([str(self.binary)], input=request, capture_output=True, text=True,
                                   timeout=self.timeout)
@@ -63,7 +104,21 @@ class Movegen:
             raise MovegenUnavailable(f"move generator failed (exit code {done.returncode})")
         if not data.get("ok"):
             raise MovegenError(str(data.get("error", "error")))
+        self._remember(key, done.stdout)
         return data
+
+    def _remember(self, key: tuple, text: str) -> None:
+        size = len(key[-1]) + len(text)
+        if size > CACHE_BYTES // 8:
+            return
+        with self._lock:
+            if key in self._cache:
+                return
+            self._cache[key] = text
+            self._cached += size
+            while self._cached > CACHE_BYTES:
+                old, answer = self._cache.popitem(last=False)
+                self._cached -= len(old[-1]) + len(answer)
 
     def position(self, fen: str, move: str | None = None) -> dict:
         """Standardschach: Zustand der Stellung, wahlweise nach einem Zug.

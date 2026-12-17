@@ -12,6 +12,7 @@
 #include <chrono>
 #include <climits>
 #include <cstdint>
+#include <cstring>
 #include <memory>
 #include <string>
 #include <utility>
@@ -42,17 +43,102 @@ struct HandEvaluator : Evaluator {
     const VariantTables& t;
 };
 
+// Die Bewertung rechnet nur nach, was sich gegenueber der zuletzt bewerteten
+// Stellung geaendert hat (meist zwei Felder statt aller Figuren). Zieht ein
+// Koenig, haengen alle Figuren daran: dann wird alles neu summiert.
 struct NetEvaluator : Evaluator {
     explicit NetEvaluator(const NetTables& tables) : net(tables) {}
     int evaluate(const vmg::Position& p) override {
+        const VariantTables& t = net.tables();
+        if (!update(p)) refresh(p);
         float globals[kGlobalDim];
-        extract_features(net.tables(), p, features, globals);
-        const float prior = net.residual() ? handcrafted_eval(net.tables(), p) / kCentipawnsPerLogit : 0.0f;
-        const float logit = net.forward(features, globals, prior);
+        const int us = p.side, them = 1 - p.side;
+        globals[0] = t.width / 16.0f;
+        globals[1] = t.height / 16.0f;
+        globals[2] = count_[us] / 32.0f;
+        globals[3] = count_[them] / 32.0f;
+        globals[4] = royals_.count[us] ? 1.0f : 0.0f;
+        globals[5] = royals_.count[them] ? 1.0f : 0.0f;
+        float prior = 0.0f;
+        if (net.residual()) {
+            const int hand = t.shelter ? handcrafted_eval(t, p) : (p.side == vmg::WHITE ? hand_white_ : -hand_white_);
+            prior = hand / kCentipawnsPerLogit;
+        }
+        const float logit = net.evaluate_accumulators(acc_[us], acc_[them], globals, prior);
         return static_cast<int>(std::clamp(logit * kCentipawnsPerLogit, -30000.0f, 30000.0f));
     }
     const NetTables& net;
-    std::vector<PieceFeature> features;
+
+private:
+    // Nach so vielen Nachfuehrungen neu summieren, damit sich Rundungsfehler nicht sammeln
+    static constexpr int kRefreshEvery = 64;
+    static constexpr int kMaxChanges = 12;
+
+    void change(int sq, const vmg::Cell& c, float sign) {
+        const VariantTables& t = net.tables();
+        net.add_piece(acc_[c.color], piece_feature(t, c, sq, royals_), sign);
+        const int step = sign > 0 ? 1 : -1;
+        count_[c.color] += step;
+        const int worth = t.piece_score[static_cast<std::size_t>((c.color * t.types + c.type) * t.squares + sq)];
+        hand_white_ += (c.color == vmg::WHITE ? worth : -worth) * step;
+    }
+
+    bool update(const vmg::Position& p) {
+        const VariantTables& t = net.tables();
+        if (!valid_ || updates_ >= kRefreshEvery) return false;
+        int changed[kMaxChanges];
+        int n = 0;
+        // in Bloecken: fast alle sind unveraendert und kosten dann nur einen Vergleich
+        constexpr int kBlock = 16;
+        for (int from = 0; from < t.squares; from += kBlock) {
+            const int end = std::min(from + kBlock, t.squares);
+            if (std::memcmp(&cells_[static_cast<std::size_t>(from)], &p.cells[static_cast<std::size_t>(from)],
+                            static_cast<std::size_t>(end - from) * sizeof(vmg::Cell)) == 0)
+                continue;
+            for (int sq = from; sq < end; ++sq) {
+                const vmg::Cell &a = cells_[static_cast<std::size_t>(sq)], &b = p.cells[static_cast<std::size_t>(sq)];
+                if (a.type == b.type && a.color == b.color && a.moved == b.moved) continue;
+                if (n == kMaxChanges || (a.type >= 0 && (t.v.royal_mask >> a.type & 1u)) ||
+                    (b.type >= 0 && (t.v.royal_mask >> b.type & 1u)))
+                    return false;
+                changed[n++] = sq;
+            }
+        }
+        for (int i = 0; i < n; ++i) {
+            const std::size_t sq = static_cast<std::size_t>(changed[i]);
+            if (cells_[sq].type >= 0) change(changed[i], cells_[sq], -1.0f);
+            if (p.cells[sq].type >= 0) change(changed[i], p.cells[sq], 1.0f);
+            cells_[sq] = p.cells[sq];
+        }
+        if (n) ++updates_;
+        return true;
+    }
+
+    void refresh(const vmg::Position& p) {
+        const VariantTables& t = net.tables();
+        royals_.count[0] = royals_.count[1] = 0;
+        vmg::for_each_piece(p, t.squares, [&](int sq) {
+            const vmg::Cell& c = p.cells[static_cast<std::size_t>(sq)];
+            if ((t.v.royal_mask >> c.type & 1u) && royals_.count[c.color] < vmg::kMaxRoyalsPerSide * 4)
+                royals_.square[c.color][royals_.count[c.color]++] = sq;
+        });
+        std::fill(&acc_[0][0], &acc_[0][0] + 2 * kRowStride, 0.0f);
+        count_[0] = count_[1] = 0;
+        hand_white_ = 0;
+        cells_ = p.cells;
+        vmg::for_each_piece(p, t.squares,
+                            [&](int sq) { change(sq, p.cells[static_cast<std::size_t>(sq)], 1.0f); });
+        valid_ = true;
+        updates_ = 0;
+    }
+
+    float acc_[2][kRowStride] = {}; // je Farbe
+    int count_[2] = {0, 0};
+    int hand_white_ = 0;
+    int updates_ = 0;
+    bool valid_ = false;
+    RoyalSquares royals_;
+    std::array<vmg::Cell, vmg::kMaxSquares> cells_{};
 };
 
 struct SearchOptions {
@@ -161,6 +247,40 @@ private:
         bool judged = false; // hat das Fokus-Netz diesen Zug bewertet?
         bool noisy = false;  // Schlag oder materialgewinnende Umwandlung
     };
+    // Bewertung (ohne Korrektur) und Schluessel der Korrektur je Stellung: die
+    // Ruhesuche trifft in jeder Tiefe wieder auf dieselben Stellungen, legt
+    // aber nichts in der Merktabelle ab. Beides haengt nur von der Stellung ab
+    // (wie der Schluessel), das Ergebnis der Suche aendert sich also nicht.
+    // Mit clear() geleert, wie die Merktabelle.
+    struct EvalSlot {
+        uint64_t key = 0;
+        Keys keys;
+        int32_t raw = 0;
+        uint8_t has_raw = 0, has_keys = 0;
+    };
+    static constexpr int kEvalCacheBits = 15;
+    EvalSlot& eval_slot(uint64_t key) {
+        EvalSlot& slot = eval_cache_[key & ((std::size_t(1) << kEvalCacheBits) - 1)];
+        if (slot.key != key) {
+            slot.key = key;
+            slot.has_raw = slot.has_keys = 0;
+        }
+        return slot;
+    }
+    int cached_eval(EvalSlot& slot, const vmg::Position& p) {
+        if (!slot.has_raw) {
+            slot.raw = eval_.evaluate(p);
+            slot.has_raw = 1;
+        }
+        return slot.raw;
+    }
+    const Keys& cached_keys(EvalSlot& slot, const vmg::Position& p) {
+        if (!slot.has_keys) {
+            slot.keys = structure_keys(p);
+            slot.has_keys = 1;
+        }
+        return slot.keys;
+    }
     // Die Koenigsfelder der Seite am Zug - einmal je Knoten gesucht
     struct Royals {
         std::array<uint16_t, vmg::kMaxRoyalsPerSide * 4> square;
@@ -169,6 +289,7 @@ private:
     // Arbeitsspeicher je Tiefe im Baum
     struct Frame {
         std::vector<vmg::Move> scratch;
+        vmg::Zones zones; // Sperr- und Abwehrfelder dieser Stellung (von generate)
         std::vector<Scored> list;
         std::vector<vmg::Move> tried_quiet, tried_noisy;
         MoveContext context;
@@ -228,6 +349,7 @@ private:
     vmg::Move killers_[kMaxPly][2];
     std::unique_ptr<Frame[]> frames_;
     std::vector<int32_t> structure_correction_, material_correction_;
+    std::vector<EvalSlot> eval_cache_;
     std::array<int, kMaxPly + 2> stack_eval_{}; // korrigierte Bewertung je Halbzug (fuer "improving")
 
     Limits limits_;

@@ -231,9 +231,11 @@ def server_messages():
     """Alle Texte der Server-Dateien, die wie Saetze fuer Menschen aussehen."""
     for path in sorted(ROOT.glob("*.py")):
         # Betriebsprogramme: ihre Ausgaben sieht nur der Betreiber (backups.py:
-        # die Anleitung in der heruntergeladenen Sicherung)
+        # die Anleitung in der heruntergeladenen Sicherung). preview_gate.py: die Anmeldung einer
+        # Vorschau ist eine eigene Seite vor der Website, Deutsch und Englisch stehen darin nebeneinander.
         if path.name in ("deploy_engine.py", "export_top.py", "serve.py", "deploy_site.py", "releases.py",
-                         "admin_password.py", "backups.py", "tournament_build.py", "load_control.py"):
+                         "admin_password.py", "backups.py", "tournament_build.py", "load_control.py",
+                         "preview_password.py", "preview_gate.py"):
             continue
         tree = ast.parse(path.read_text(encoding="utf-8"))
         skip = set()

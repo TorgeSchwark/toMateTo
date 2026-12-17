@@ -26,6 +26,7 @@ import variants
 from chess_analyst import ChessAnalyst
 from db import Database
 from engine_pool import EngineBusy, EngineError, EnginePool, list_versions
+from variant_engine import NO_COMPUTE, NoCompute
 from errors import ApiError
 from matches import Matches
 from movegen import START_FEN, Movegen
@@ -254,6 +255,8 @@ class Duels:
                 self._chess_move(row)
         except EngineBusy:  # alle Rechenplaetze belegt: Menschen gehen vor
             return {**self.view(user, duel_id), "wait": 2.0, "busy": True}
+        except NoCompute:  # kein Worker da: das Duell pausiert, der Pi rechnet nicht
+            return {**self.view(user, duel_id), "wait": 8.0, "busy": True, "no_compute": NO_COMPUTE}
         finally:
             with self._lock:
                 self._thinking.discard(duel_id)

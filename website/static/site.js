@@ -10,6 +10,36 @@ window.Site = (() => {
   document.documentElement.dataset.device = phone ? 'phone' : 'desktop';
   let status = null;
   const listeners = [];
+  // Farbschemata des Profils: Akzent, Seitenhintergrund und die Leiste oben.
+  // Nur die Profilseite traegt sie (profile.html setzt das Schema des angesehenen Spielers),
+  // alle anderen Seiten haben das Grunddesign.
+  const SCHEMES = {
+    '':      ['#e39a58', '#37261a', '#4b3727'],
+    gruen:   ['#7bd66b', '#0f3a1d', '#1f6b35'],
+    blau:    ['#5aa9ff', '#0d2547', '#1d4c86'],
+    violett: ['#b18cff', '#271446', '#4a2a80'],
+    rosa:    ['#ff8fb8', '#3d1229', '#7a2a52'],
+    grau:    ['#c9ccd1', '#24272b', '#43484f'],
+    rot:     ['#ff7a6b', '#3d1010', '#7c2222'],
+    tuerkis: ['#4fe0d0', '#0b3333', '#17635f'],
+    nacht:   ['#9fb4ff', '#0a0d1f', '#1c2347'],
+  };
+  const THEMES = Object.fromEntries(Object.entries(SCHEMES).map(([key, colors]) => [key, colors[0]]));
+  const applyTheme = key => {
+    const root = document.documentElement.style;
+    const names = ['--gold', '--page-bg', '--bar', '--menu-bg', '--glow-1', '--glow-2', '--glow-3'];
+    // Grunddesign: die Werte aus common.css/site.css
+    if (!key || !SCHEMES[key]){ for (const name of names) root.removeProperty(name); return; }
+    const [accent, page, bar] = SCHEMES[key];
+    root.setProperty('--gold', accent);
+    root.setProperty('--page-bg', page);
+    root.setProperty('--bar', bar);
+    root.setProperty('--menu-bg', bar);
+    // die Lichtflecken im Hintergrund in der Farbe des Schemas
+    root.setProperty('--glow-1', accent + '55');
+    root.setProperty('--glow-2', bar + 'aa');
+    root.setProperty('--glow-3', accent + '22');
+  };
 
   async function request(url, body){
     const options = body === undefined ? {} :
@@ -90,7 +120,69 @@ window.Site = (() => {
     text.focus();
   }
 
+  /* Blind-Modus: man sieht nur die eigenen Figuren und die Felder, die sie erreichen;
+     der Rest liegt im Nebel. apply(on) setzt die Anzeige; die Wahl bleibt im Browser
+     gespeichert. force(true) schaltet ihn fest ein (Blind-Partie gegen einen Menschen). */
+  function blindToggle(container, apply){
+    if (!container) return { force(){}, on: () => false };
+    const label = document.createElement('label');
+    label.className = 'blind-toggle';
+    const box = document.createElement('input');
+    box.type = 'checkbox';
+    box.checked = localStorage.getItem('blind') === '1';
+    box.addEventListener('change', () => { localStorage.setItem('blind', box.checked ? '1' : '0'); apply(box.checked); });
+    label.append(box, ' ', t('Blind-Modus (nur sehen, was deine Figuren erreichen)'));
+    container.textContent = '';
+    container.appendChild(label);
+    apply(box.checked);
+    return {
+      on: () => box.checked,
+      force(on){
+        box.disabled = !!on;
+        label.title = on ? t('In dieser Partie spielen beide blind.') : '';
+        if (on && !box.checked){ box.checked = true; apply(true); }
+        else if (!on && box.checked !== (localStorage.getItem('blind') === '1')){
+          box.checked = localStorage.getItem('blind') === '1'; apply(box.checked);
+        }
+      }
+    };
+  }
+
+  /* Der Info-Knopf ("Figuren entdecken") - nur wenn der Computer das Spiel trainiert hat */
+  async function infoButton(container, variantId, from){
+    for (const old of container.querySelectorAll('.info-button.auto')) old.remove();
+    if (!variantId || !container) return;
+    try{
+      const info = await request('/api/variant-engine/info/' + variantId);
+      if (!info.insights) return;
+      for (const old of container.querySelectorAll('.info-button.auto')) old.remove();
+      const link = node('a', undefined, 'info-button auto');
+      link.href = '/info?game=' + variantId + (from ? '&from=' + from : '');   // from: wohin der Pfeil zurueck fuehrt
+      link.innerHTML = '<span class="mark" aria-hidden="true">✦</span><span><strong></strong><small></small></span>';
+      // PC: "Figuren entdecken"; Handy: "Spiel-Tipps" (aus den Raetseln: "Spiel-Tipps und Regeln")
+      const label = link.querySelector('strong');
+      label.append(node('span', t('Figuren entdecken'), 'desk-only'),
+                   node('span', from === 'puzzles' ? t('Spiel-Tipps und Regeln') : t('Spiel-Tipps'), 'mob-only'));
+      link.querySelector('small').textContent = t('Wie stark ist jede Figur? Wohin zieht sie am liebsten? Das hat der Computer gelernt – lies es vor deiner ersten Partie.');
+      link.title = link.querySelector('small').textContent;
+      container.appendChild(link);
+    }catch(e){ /* nebenbei: kein Fehler zeigen */ }
+  }
+
   const loginUrl = () => '/account?next=' + encodeURIComponent(location.pathname + location.search);
+
+  // Ohne Anmeldung: roter Hinweis mit Anmelde-Knopf, statt gleich weiterzuleiten
+  function loginNeeded(text){
+    let box = document.getElementById('loginNeeded');
+    if (!box){
+      box = document.createElement('div'); box.id = 'loginNeeded'; box.className = 'login-needed'; box.setAttribute('role', 'alert');
+      const link = document.createElement('a'); link.className = 'btn'; link.textContent = t('Als Gast spielen oder anmelden');
+      box.append(document.createElement('p'), link);
+      const anchor = document.getElementById('error');
+      if (anchor) anchor.after(box); else document.body.prepend(box);
+    }
+    box.firstChild.textContent = text; box.lastChild.href = loginUrl();
+  }
 
   /* ---------------- Fristen ---------------- */
   function duration(seconds){
@@ -116,7 +208,8 @@ window.Site = (() => {
       if (!deadlines.has(state)) deadlines.set(state, Date.now() + state.expires_in * 1000);
       const left = (deadlines.get(state) - Date.now()) / 1000;
       element.textContent = left > 0
-        ? t('⏱ Ohne Zug verfällt die Partie in {time} – dann wird dein Platz frei.', { time:duration(left) })
+        ? (matchMedia('(min-width: 761px)').matches ? t('⏱ Ohne Zug verfällt die Partie in {time} – dann wird dein Platz frei.', { time:duration(left) })
+                                         : t('⏱ Ohne Zug verfällt die Partie in {time}.', { time:duration(left) }))
         : t('⏱ Die Zeit ist um.');
       element.classList.toggle('soon', left < 120);
       if (left <= 0 && reported !== state){ reported = state; onDue(); }
@@ -184,7 +277,8 @@ window.Site = (() => {
         (rating.pending ? ' ' + t('(sehr neue Konten zählen erst nach einer Wartezeit)') : '');
       why.classList.add('saved');
     }
-    why.textContent = note || t('Tippe auf einen Stern.');
+    // ohne Stimme keine Zeile: die Sterne zeigen selbst, was ausgewaehlt ist
+    why.textContent = note || '';
     box.append(row, why);
     return box;
   }
@@ -199,7 +293,7 @@ window.Site = (() => {
       if (!variant.rating || own) return;
       const draw = rating => {
         card.textContent = '';
-        card.append(node('h2', t('Wie hat dir das Spiel gefallen?')), ratingBox(variantId, rating, draw));
+        card.append(node('h2', t('Wie hat dir die Spielart gefallen?')), ratingBox(variantId, rating, draw));
       };
       draw(variant.rating);
       card.hidden = false;
@@ -229,13 +323,16 @@ window.Site = (() => {
   const bar = document.getElementById('siteBar');
   const here = location.pathname === '/index.html' ? '/' : location.pathname;
   const parts = {};
-  const SECTIONS = {
-    engine: ['/play', '/variants', '/chess', '/computer', '/info', '/top'],
-    players: ['/lobby', '/match'],
-    duels: ['/', '/duels', '/analyse'],
-    create: ['/editor'],
-    account: ['/account']
-  };
+  // Gruppen mit Aufklappmenue; "pages" sind die Seiten, bei denen die Gruppe hervorgehoben wird.
+  const MENUS = [
+    { id: 'play', title: t('Spielen'), pages: ['/play', '/variants', '/chess', '/computer', '/local', '/lobby', '/match', '/puzzles', '/rush'],
+      items: [['/play', t('Gegen die Engine')], ['/chess', t('Schach gegen den Computer')], ['/lobby', t('Gegen Spieler')],
+              ['/local', t('Lokal spielen')], ['/puzzles', t('Rätsel')], ['/rush', t('Rätsel-Rush')]] },
+    { id: 'discover', title: t('Entdecken'), pages: ['/', '/duels', '/analyse', '/top', '/info', '/contribute'],
+      items: [['/top', t('Schach 2.0')], ['/', t('Engine-Duelle')], ['/analyse', t('Analyse')], ['/info', t('Figuren entdecken')],
+              ['/contribute', t('Mithelfen')]] }
+  ];
+  const SECTIONS = { create: ['/editor'], account: ['/account', '/profile', '/friends'] };
 
   function pill(parent, href, text, section, className){
     const a = node('a', undefined, 'pill' + (className ? ' ' + className : ''));
@@ -246,28 +343,76 @@ window.Site = (() => {
     return a;
   }
 
+  function menu(parent, entry){
+    const box = node('div', undefined, 'menu');
+    const head = node('button', undefined, 'menu-head');
+    head.type = 'button';
+    head.setAttribute('aria-haspopup', 'true');
+    head.setAttribute('aria-expanded', 'false');
+    head.append(node('span', entry.title), node('span', '▾', 'caret'));
+    if (entry.pages.includes(here)) head.setAttribute('aria-current', 'page');
+    const list = node('div', undefined, 'menu-list');
+    let current = null;
+    for (const [href, text] of entry.items){
+      const link = node('a', text);
+      link.href = href;
+      if (href === here) link.setAttribute('aria-current', 'page');
+      if (href === '/lobby') current = link;
+      list.appendChild(link);
+    }
+    const close = () => { box.classList.remove('open'); head.setAttribute('aria-expanded', 'false'); };
+    head.addEventListener('click', event => {
+      event.stopPropagation();
+      for (const other of document.querySelectorAll('.sitebar .menu.open')) if (other !== box) other.classList.remove('open');
+      const open = box.classList.toggle('open');
+      head.setAttribute('aria-expanded', String(open));
+    });
+    box.addEventListener('keydown', event => { if (event.key === 'Escape'){ close(); head.focus(); } });
+    document.addEventListener('click', close);
+    box.append(head, list);
+    parent.appendChild(box);
+    return { head, lobby: current };
+  }
+
   if (bar){
     const logo = node('a', undefined, 'logo');
     logo.href = '/';
     logo.setAttribute('aria-label', t('ToMateTo – zur Startseite'));
     logo.innerHTML = 'To<span class="t">Mate</span>To';
     const nav = node('nav');
-    pill(nav, '/play', t('Gegen die Engine'), 'engine');
-    const lobby = pill(nav, '/lobby', t('Gegen Spieler'), 'players');
+    const play = menu(nav, MENUS[0]);
+    menu(nav, MENUS[1]);
     parts.badge = node('span', '', 'count');
     parts.badge.hidden = true;
-    lobby.appendChild(parts.badge);
-    pill(nav, '/', t('Engine-Duelle'), 'duels');
+    play.lobby.appendChild(parts.badge);
+    parts.menuBadge = node('span', '', 'count');
+    parts.menuBadge.hidden = true;
+    play.head.appendChild(parts.menuBadge);
     pill(nav, '/editor', t('Neues Spiel erstellen'), 'create', 'create');
 
     const side = node('div', undefined, 'side');
     if (here !== '/admin') side.appendChild(languageSelect());
     // Das eigene Konto steht ganz rechts.
-    parts.account = pill(side, '/account', t('Account'), 'account', 'account');
+    // Ein Kopf fuer beides: angemeldet das eigene Profil, sonst die Anmeldung.
+    parts.account = pill(side, '/profile', t('Anmelden'), 'account', 'account');
     parts.elo = node('span', '', 'elo');
     parts.elo.hidden = true;
     parts.account.appendChild(parts.elo);
-    bar.append(logo, nav, side);
+    // Neue Nachrichten und Freundschaftsanfragen: kleine Zahl am eigenen Namen
+    parts.social = node('span', '', 'count');
+    parts.social.hidden = true;
+    parts.account.appendChild(parts.social);
+    // Zurueck: nur wenn man von einer Seite dieser Website kam - sonst wuerde der Knopf sie verlassen.
+    // Mehrmals druecken geht mehrere Seiten zurueck (der Verlauf des Browsers).
+    const back = node('button', '←', 'back');
+    back.type = 'button';
+    back.title = t('Zurück');
+    back.setAttribute('aria-label', t('Zurück'));
+    let fromHere = false;
+    try{ fromHere = !!document.referrer && new URL(document.referrer).origin === location.origin; }catch(e){ /* kein Verweis */ }
+    back.hidden = !fromHere || history.length < 2;
+    back.addEventListener('click', () => history.back());
+    bar.append(back, logo, nav, side);
 
     // Ein Hinweis des Betreibers (z. B. Wartung), ueber allem
     parts.notice = node('div', '', 'site-notice');
@@ -309,14 +454,73 @@ window.Site = (() => {
 
   function paint(){
     if (!bar || !status) return;
-    parts.notice.hidden = !status.notice;
-    if (parts.notice.textContent !== (status.notice || '')) parts.notice.textContent = status.notice || '';
+    const notice = status.notice || (status.compute_paused
+      ? t('Die Rechenleistung ist gerade nicht verfügbar. Partien gegen den Computer sind pausiert und laufen nicht ab – sobald der Rechner wieder da ist, geht es weiter.') : '');
+    parts.notice.hidden = !notice;
+    if (parts.notice.textContent !== notice) parts.notice.textContent = notice;
 
+    const social = (status.friend_requests || 0) + (status.unread_messages || 0);
     const waiting = status.invites + status.my_turn;
     parts.badge.hidden = !waiting;
+    parts.menuBadge.hidden = !waiting;
+    parts.menuBadge.textContent = waiting;
     parts.badge.textContent = waiting;
     parts.badge.title = t('{invites} Einladung(en), {turns} Partie(n) warten auf dich',
       { invites:status.invites, turns:status.my_turn });
+    parts.social.hidden = !social;
+    parts.social.textContent = social;
+    parts.social.title = t('{n} neue Nachricht(en) / Freundschaftsanfrage(n)', { n:social });
+
+    // Eine Einladung bleibt oben stehen, bis sie beantwortet ist - auf jeder Seite
+    const invite = status.user && status.invite;
+    if (invite){
+      if (!parts.invite){
+        parts.invite = node('div', undefined, 'invite-banner');
+        parts.invite.setAttribute('role', 'alert');
+        parts.notice.after(parts.invite);
+      }
+      if (parts.invite.dataset.id !== String(invite.id)){
+        parts.invite.dataset.id = invite.id;
+        parts.invite.textContent = '';
+        const text = node('span', invite.slow
+          ? t('Du wurdest von {name} zu einer Fernschach-Partie eingeladen: {game}', { name:invite.from, game:I18N.gameName(invite.game) })
+          : t('Du wurdest von {name} eingeladen: {game}', { name:invite.from, game:I18N.gameName(invite.game) }));
+        if (invite.friendly) text.textContent += ' · ' + t('Freundschaftsspiel (ohne Wertung)');
+        const accept = node('button', t('Annehmen'), 'btn small primary');
+        const decline = node('button', t('Ablehnen'), 'btn small');
+        const more = node('a', t('Alle Anfragen'), 'btn small');
+        more.href = '/lobby';
+        for (const button of [accept, decline]) button.type = 'button';
+        accept.addEventListener('click', async () => {
+          accept.disabled = decline.disabled = true;
+          try{
+            const result = await request('/api/invites/' + invite.id + '/accept', {});
+            location.href = '/match?id=' + result.match_id;
+          }catch(e){ text.textContent = e.message; accept.disabled = decline.disabled = false; }
+        });
+        decline.addEventListener('click', async () => {
+          accept.disabled = decline.disabled = true;
+          try{ await request('/api/invites/' + invite.id + '/decline', {}); }catch(e){ /* schon erledigt */ }
+          refresh();
+        });
+        parts.invite.append(text, accept, decline, more);
+      }
+    } else if (parts.invite){
+      parts.invite.remove();
+      parts.invite = null;
+    }
+    const unread = status.user && status.unread_messages;
+    if (unread && here !== '/lobby' && here !== '/friends'){
+      if (!parts.chat){
+        parts.chat = node('a', undefined, 'invite-banner quiet');
+        parts.chat.href = '/friends#chat';
+        (parts.invite || parts.notice).after(parts.chat);
+      }
+      parts.chat.textContent = unread === 1 ? t('1 neue Nachricht – lesen') : t('{n} neue Nachrichten – lesen', { n:unread });
+    } else if (parts.chat){
+      parts.chat.remove();
+      parts.chat = null;
+    }
 
     // Im Levy-Modus gibt es den Knopf immer: Der Witz geht auch ohne PayPal-Link.
     parts.coffee.hidden = !status.donate_url && I18N.lang !== 'levy';
@@ -324,7 +528,7 @@ window.Site = (() => {
 
     // Laeuft ein eigenes Spiel gegen den Computer, aber man ist auf einer anderen Seite?
     const running = status.user && status.running_game;
-    if (running && !(here === '/chess' || here === '/computer')){
+    if (running && !(here === '/chess' || here === '/computer' || here === '/play')){
       if (!parts.running){
         parts.running = node('a', undefined, 'running-game');
         parts.notice.after(parts.running);
@@ -336,10 +540,14 @@ window.Site = (() => {
       parts.running = null;
     }
     const user = status.user;
-    parts.account.firstChild.textContent = user ? user.name : t('Account');
+    parts.account.firstChild.textContent = user ? user.name : t('Anmelden');
     parts.elo.hidden = !user;
     parts.elo.textContent = user ? (user.guest ? t('Gast') : user.rating + ' Elo') : '';
-    parts.account.href = user || here === '/account' ? '/account' : loginUrl();
+    parts.account.href = user ? '/profile' : here === '/account' ? '/account' : loginUrl();
+    // auf dem eigenen Profil ist der Kopf "aktuell", auf fremden nicht
+    const own = here === '/account' || (here === '/profile' && user && (!new URLSearchParams(location.search).get('id') ||
+                +new URLSearchParams(location.search).get('id') === user.id));
+    if (own) parts.account.setAttribute('aria-current', 'page'); else parts.account.removeAttribute('aria-current');
   }
 
   async function refresh(){
@@ -390,7 +598,7 @@ window.Site = (() => {
   document.addEventListener('visibilitychange', () => { if (!document.hidden) refresh(); });
 
   return {
-    request, node, refresh, ready, loginUrl, duration, expiryClock, scoreText, ratingBox, rateCard,
+    infoButton, blindToggle, THEMES, applyTheme, request, node, refresh, ready, loginUrl, loginNeeded, duration, expiryClock, scoreText, ratingBox, rateCard,
     reason: key => REASONS[key] || key,
     onStatus(listener){ listeners.push(listener); if (status) listener(status); },
     get status(){ return status; },

@@ -9,10 +9,10 @@
 <link rel="stylesheet" href="/static/site.css">
 <style>
 .top .sitebar{flex:1 1 320px}
-.lead{max-width:62ch;margin:0 0 18px;color:var(--muted);font-size:1.05rem;line-height:1.55}
+.lead{margin:0 0 18px;color:var(--muted);font-size:1.05rem;line-height:1.55}
 #podium{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),1fr));gap:16px;margin:0 0 26px;padding:0;list-style:none}
 #podium li{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:16px;display:flex;flex-direction:column;gap:8px}
-#podium li.first{border-color:var(--gold);background:rgba(245,208,66,.1)}
+#podium li.first{border-color:var(--gold);background:rgba(227,154,88,.1)}
 #podium li.free{border-style:dashed;color:var(--muted);justify-content:center;min-height:180px;text-align:center}
 .place{font:700 .8rem system-ui,sans-serif;letter-spacing:.08em;text-transform:uppercase;color:var(--gold)}
 #podium h3{margin:0;color:var(--paper);font-size:1.35rem}
@@ -41,11 +41,29 @@ ul.rules{margin:6px 0;padding-left:20px;line-height:1.6;max-width:80ch}
 
   <section class="panel section">
     <h2>Alle Spiele</h2>
-    <div class="scroll-x"><table>
+    <div class="scroll-x scroll-list"><table>
       <thead><tr><th>Platz</th><th>Spiel</th><th>Von</th><th>Brett</th><th>Wert</th><th>Stimmen</th><th>Ø Sterne</th><th></th></tr></thead>
       <tbody id="ranking"></tbody>
     </table></div>
     <p class="hint" id="empty" hidden>Noch keine Custom Games. <a href="/editor" style="color:inherit">Erfinde das erste.</a></p>
+  </section>
+
+  <section class="panel section">
+    <h2>Bestenlisten</h2>
+    <div class="row">
+      <select id="boardKind" aria-label="Bestenliste">
+        <option value="players">Spieler (Elo)</option>
+        <option value="wins">Siege je Spiel</option>
+        <option value="engines">Computerstufen</option>
+        <option value="puzzles">Rätsel</option>
+      </select>
+      <select id="boardGame" aria-label="Spiel" hidden></select>
+    </div>
+    <div class="scroll-x scroll-list"><table>
+      <thead><tr id="boardHead"></tr></thead>
+      <tbody id="boardBody"></tbody>
+    </table></div>
+    <p class="hint" id="boardEmpty" hidden>Noch keine Einträge.</p>
   </section>
 
   <section class="panel section">
@@ -80,7 +98,7 @@ function card(game, place){
   const icons = Site.node('div', undefined, 'icons');
   for (const piece of game.pieces){
     const icon = Site.node('span', undefined, 'icon');
-    icon.title = piece.name;
+    icon.title = I18N.pieceName(piece.name);
     icon.innerHTML = pieceSVG(piece.image, 'w');
     icons.appendChild(icon);
   }
@@ -89,7 +107,7 @@ function card(game, place){
   li.appendChild(Site.node('div', (game.votes === 1 ? t('1 Stimme') : t('{n} Stimmen', { n:game.votes })) +
     ' · ' + t('Durchschnitt {average} Sterne', { average:comma(game.average) }), 'meta'));
   const buttons = Site.node('div', undefined, 'row');
-  buttons.append(link('/computer?game=' + game.id, t('Gegen den Computer'), 'btn primary small'),
+  buttons.append(link('/play?id=' + game.id, t('Gegen den Computer'), 'btn primary small'),
                  link('/variants?id=' + game.id, t('Ansehen und ausprobieren'), 'btn small'));
   li.appendChild(buttons);
   const rating = mine.get(game.id);
@@ -125,7 +143,7 @@ function render(data){
     cell(game.votes ? comma(game.score) : '–');
     cell(game.votes + (game.pending ? ' ' + t('(+{n} wartend)', { n:game.pending }) : ''));
     cell(game.average === null ? '–' : comma(game.average));
-    cell(link('/computer?game=' + game.id, t('Spielen'), 'btn small'));
+    cell(link('/play?id=' + game.id, t('Spielen'), 'btn small'));
     body.appendChild(tr);
   }
   $('empty').hidden = data.games.length > 0;
@@ -157,7 +175,41 @@ async function load(){
   }catch(e){ $('error').textContent = e.message; }
 }
 
-Site.ready.then(load);
+async function loadBoard(){
+  const kind = $('boardKind').value, gameBox = $('boardGame');
+  gameBox.hidden = kind !== 'wins';
+  try{
+    const data = await Site.request('/api/leaderboard?kind=' + kind + '&game=' + encodeURIComponent(gameBox.value));
+    if (kind === 'wins' && data.games.length !== gameBox.options.length){
+      gameBox.textContent = '';
+      for (const name of data.games) gameBox.appendChild(new Option(name, name));
+      if (data.games.length && !gameBox.value){ gameBox.value = data.games[0]; return loadBoard(); }
+    }
+    const columns = { players:['Name','Elo','Siege','Niederlagen','Remis'], wins:['Name','Siege'],
+                      engines:['Stufe','Elo','Partien'], puzzles:['Name', t('Rätsel-Elo'), t('Gelöst'), 'Gescheitert'] }[kind];
+    const head = $('boardHead'); head.textContent = '';
+    for (const name of ['Platz', ...columns]) head.appendChild(Site.node('th', t(name)));
+    const body = $('boardBody'); body.textContent = '';
+    data.rows.forEach((row, index) => {
+      const tr = Site.node('tr');
+      const values = { players:[row.name, row.rating, row.wins, row.losses, row.draws], wins:[row.name, row.wins],
+                       engines:[row.name, row.rating, row.games], puzzles:[row.name, row.rating, row.solved, row.failed] }[kind];
+      for (const value of [index + 1, ...values]) tr.appendChild(Site.node('td', String(value)));
+      // Spielername -> Profil (die Computerstufen haben keins)
+      if (row.id && kind !== 'engines'){
+        const cell = tr.children[1], link = Site.node('a', String(row.name));
+        link.href = '/profile?id=' + row.id;
+        link.style.color = 'inherit';
+        cell.replaceChildren(link);
+      }
+      body.appendChild(tr);
+    });
+    $('boardEmpty').hidden = data.rows.length > 0;
+  }catch(e){ $('error').textContent = e.message; }
+}
+$('boardKind').addEventListener('change', loadBoard);
+$('boardGame').addEventListener('change', loadBoard);
+Site.ready.then(load).then(loadBoard);
 </script>
 </body>
 </html>

@@ -20,5 +20,8 @@ def runtime_dir() -> Path:
     return Path(os.environ.get("TOMATETO_RUNTIME") or WEBSITE_DIR / "runtime").resolve()
 
 
+EXE = ".exe" if os.name == "nt" else ""
+
+
 def movegen_binary(runtime: Path) -> Path:
-    return runtime / "bin" / "vmg_cli"
+    return runtime / "bin" / ("vmg_cli" + EXE)

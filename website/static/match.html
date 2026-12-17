@@ -12,10 +12,12 @@
 .layout{display:flex;flex-wrap:wrap;gap:22px;align-items:flex-start}
 aside{flex:1 1 300px;min-width:min(100%,280px);max-width:460px;display:flex;flex-direction:column;gap:14px}
 .player{display:flex;align-items:center;gap:10px;border:1px solid var(--line);border-radius:8px;padding:9px 12px}
-.player.turn{border-color:var(--gold);background:rgba(245,208,66,.14)}
+.player.turn{border-color:var(--gold);background:rgba(227,154,88,.14)}
 .player .swatch{width:18px;height:18px;border-radius:50%;border:2px solid #888;flex:none}
 .player .swatch.w{background:#fffdf4}.player .swatch.b{background:#26201d}
 .player .name{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.player .name a{color:inherit;text-underline-offset:3px}
+.player .name a:hover{color:var(--gold)}
 .player .sub{color:var(--muted);font-size:.86rem}
 #status{background:var(--panel);border-radius:8px;padding:12px 14px;font-size:1.05rem}
 #status.over{background:var(--tomato);color:#fff}
@@ -48,6 +50,8 @@ aside{flex:1 1 300px;min-width:min(100%,280px);max-width:460px;display:flex;flex
       <h2 id="title"></h2>
       <div class="player" id="top"><span class="swatch"></span><span class="name"></span><span class="sub"></span></div>
       <div class="player" id="bottom"><span class="swatch"></span><span class="name"></span><span class="sub"></span></div>
+      <div id="infoBox"></div>
+      <div id="blindBox"></div>
       <div id="status" aria-live="polite"></div>
       <div id="offer" hidden>
         <p style="margin:0 0 8px">Dein Gegner bietet Remis an.</p>
@@ -100,10 +104,17 @@ const board = VariantBoard({
   onSelect: () => renderStatus()
 });
 
+// Blind-Partie: der Schalter ist fest an, solange gespielt wird
+let blindOn = false, blindSwitch = null;
+Site.ready.then(() => {
+  blindSwitch = Site.blindToggle($('blindBox'), on => { blindOn = on; board.setBlind(on); if (game) renderHistory(); });
+  if (game && game.blind && game.status === 'active') blindSwitch.force(true);
+});
 const review = GameReview({
   bar:$('review'),
   load: ply => Site.request('/api/matches/' + matchId + '/at/' + ply),
-  show: past => board.show(I18N.definition(game.definition, game.game), past.state, { last: past.last, mine: null }),
+  show: past => board.show(I18N.definition(game.definition, game.game), past.state,
+                           { last: past.last, mine: blindOn && game.status === 'active' ? game.color : null }),
   live: () => showBoard()
 });
 function showBoard(){
@@ -134,9 +145,12 @@ function apply(data){
   game = data;
   stale = false;
   $('content').hidden = false;
-  $('title').textContent = I18N.gameName(game.game);
+  $('title').textContent = I18N.gameName(game.game) + (game.chess960 ? ' 960' : '') + (game.blind ? ' · ' + t('Blind') : '') +
+    (game.friendly ? ' · ' + t('Freundschaftsspiel (ohne Wertung)') : '');
+  if (first && game.blind && game.status === 'active' && blindSwitch) blindSwitch.force(true);
   document.title = 'ToMateTo – ' + I18N.gameName(game.game);
   if (first) board.setFlipped(game.color === 'b');
+  if (first) Site.infoButton($('infoBox'), game.variant_id);
   if (!review.viewing()) showBoard();
   review.update(game.ply);
   renderPlayers();
@@ -153,12 +167,18 @@ function apply(data){
 function renderPlayers(){
   if (!game) return;
   const mine = game.color, theirs = mine === 'w' ? 'b' : 'w';
+  const whiteBox = $(mine === 'w' ? 'bottom' : 'top'), blackBox = $(mine === 'w' ? 'top' : 'bottom');
+  if (whiteBox.parentNode === blackBox.parentNode) whiteBox.parentNode.insertBefore(whiteBox, blackBox);   // Handy: Weiss steht oben
   for (const [id, color] of [['top', theirs], ['bottom', mine]]){
     const info = color === 'w' ? game.white : game.black;
     const element = $(id);
     const delta = color === 'w' ? game.white_delta : -game.white_delta;
     element.querySelector('.swatch').className = 'swatch ' + color;
-    element.querySelector('.name').textContent = info.name + (color === mine ? ' ' + t('(du)') : '');
+    // der Name fuehrt zum Profil
+    const nameBox = element.querySelector('.name');
+    const link = Site.node('a', info.name, 'profile-link');
+    link.href = '/profile?id=' + info.id;
+    nameBox.replaceChildren(link, color === mine ? ' ' + t('(du)') : '');
     let sub = info.rating + ' Elo';
     if (game.status === 'finished') sub = info.rating + ' → ' + (info.rating + delta) + ' (' + (delta >= 0 ? '+' : '') + delta + ')';
     else if (color !== mine && live) sub += ' · ' + (live.opponent_online ? t('online') : t('nicht online'));
@@ -223,7 +243,11 @@ function renderControls(){
 function renderHistory(){
   const box = $('history');
   if (!game.history.length) box.textContent = t('Noch keine Züge.');
-  else clickableMoves(box, game.history.map(entry => I18N.moveText(entry, game.game)), review);
+  else {
+    // blind: die Zuege des Gegners bleiben verborgen, solange die Partie laeuft
+    const secret = k => blindOn && game.status === 'active' && (k % 2 === 0 ? 'w' : 'b') !== game.color;
+    clickableMoves(box, game.history.map((entry, k) => secret(k) ? '?' : I18N.moveText(entry, game.game)), review);
+  }
 }
 
 for (const element of document.querySelectorAll('[data-do]')){
@@ -270,9 +294,16 @@ async function poll(){
 
 (async function start(){
   await Site.ready;
-  if (!Site.user){ location.href = Site.loginUrl(); return; }
+  if (!Site.user){ Site.loginNeeded(t('Melde dich an, um ein Turnier zu spielen.')); return; }
   poll();
 })();
+</script>
+<script>
+// Handy: der Spiel-Tipps-Knopf steht ueberall direkt unter dem Brett
+if (matchMedia('(max-width: 760px)').matches){ const board = document.querySelector('.board-box'), tips = document.getElementById('infoBox'); if (board && tips){ board.after(tips); tips.style.cssText = 'display:block;position:relative;clear:both;margin:10px 0 0'; }
+  // Namen (Weiss zuerst) ueber das Brett
+  const names = [document.getElementById('bottom'), document.getElementById('top')].filter(Boolean);
+  if (board) names.forEach(n => { n.style.margin = '0 0 6px'; board.before(n); }); }
 </script>
 </body>
 </html>

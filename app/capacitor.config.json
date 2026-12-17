@@ -1,0 +1,6 @@
+{
+  "appId": "win.tomateto.app",
+  "appName": "ToMateTo",
+  "webDir": "www",
+  "server": { "androidScheme": "https" }
+}

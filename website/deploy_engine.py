@@ -24,9 +24,13 @@ from __future__ import annotations
 import argparse
 import contextlib
 import datetime
-import fcntl
+try:
+    import fcntl
+except ImportError:  # Windows
+    fcntl = None
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -58,7 +62,8 @@ def deploy_lock(runtime: Path):
     runtime.mkdir(parents=True, exist_ok=True)
     with open(runtime / "deploy.lock", "w") as handle:
         try:
-            fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            if fcntl:
+                fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except OSError:
             fail("Es laeuft bereits ein anderes Deployment.")
         yield
@@ -68,11 +73,11 @@ def build_movegen(runtime: Path, jobs: int, quick: bool) -> None:
     build = runtime / "build" / "movegen"
     run(["cmake", "-S", str(config.MOVEGEN_SOURCE_DIR), "-B", str(build), "-DCMAKE_BUILD_TYPE=Release"])
     run(["cmake", "--build", str(build), "-j", str(jobs)])
-    run([str(build / "test_movegen"), *(["--quick"] if quick else [])])
+    run([str(build / ("test_movegen" + config.EXE)), *(["--quick"] if quick else [])])
     target = config.movegen_binary(runtime)
     target.parent.mkdir(parents=True, exist_ok=True)
     temporary = target.parent / f".vmg_cli.{os.getpid()}"
-    shutil.copy2(build / "vmg_cli", temporary)
+    shutil.copy2(build / ("vmg_cli" + config.EXE), temporary)
     os.replace(temporary, target)  # laufende Aufrufe behalten die alte Datei
     print(f"Zuggenerator installiert: {target}")
 
@@ -171,7 +176,7 @@ def command_variants(runtime: Path, movegen: Movegen, args) -> None:
         build = runtime / "build" / "variant_engine"
         run(["cmake", "-S", str(GENERALIZED_DIR), "-B", str(build), "-DCMAKE_BUILD_TYPE=Release"])
         run(["cmake", "--build", str(build), "--target", "play", "-j", str(args.jobs)])
-        _install(build / "play", engine.binary)
+        _install(build / ("play" + config.EXE), engine.binary)
         print(f"Computergegner installiert: {engine.binary}")
 
     start = GENERALIZED_DIR / "nets" / "round1.gnn"
@@ -347,10 +352,12 @@ def parse_buckets(spec: str) -> list:
     buckets = []
     for entry in spec.split(","):
         pieces, separator, path = entry.strip().partition(":")
+        pieces, at, balance = pieces.partition("@")  # wahlweise Materialunterschied: @VON..BIS
         low, dash, high = pieces.partition("-")
-        if not separator or not dash or not low.isdigit() or not high.isdigit():
-            fail(f"--net-buckets: '{entry}' hat nicht die Form MIN-MAX:PFAD")
-        buckets.append((int(low), int(high), Path(path).expanduser()))
+        if (not separator or not dash or not low.isdigit() or not high.isdigit()
+                or (at and not re.fullmatch(r"~?-?\d+\.\.-?\d+", balance))):
+            fail(f"--net-buckets: '{entry}' hat nicht die Form MIN-MAX[@VON..BIS]:PFAD")
+        buckets.append((int(low), int(high), at + balance, Path(path).expanduser()))
     return buckets
 
 
@@ -358,8 +365,8 @@ def command_nnue(runtime: Path, args) -> None:
     acc, h1, h2, h3 = parse_arch(args.arch)
     if bool(args.net) == bool(args.net_buckets):
         fail("Genau eines angeben: --net oder --net-buckets")
-    buckets = parse_buckets(args.net_buckets) if args.net_buckets else [(2, 32, Path(args.net).expanduser())]
-    for _, _, path in buckets:
+    buckets = parse_buckets(args.net_buckets) if args.net_buckets else [(2, 32, "", Path(args.net).expanduser())]
+    for *_, path in buckets:
         if not path.is_file():
             fail(f"Netz nicht gefunden: {path}")
     tablebases = None
@@ -375,10 +382,11 @@ def command_nnue(runtime: Path, args) -> None:
     # ueberschreiben, ohne eine veroeffentlichte Version zu veraendern.
     files = {"engine_uci": binary}
     spec = []
-    for low, high, path in buckets:
-        destination = f"nets/bucket_{low}_{high}.nnue"
+    for number, (low, high, balance, path) in enumerate(buckets):
+        # mit Materialunterschied teilen sich mehrere Netze dieselbe Figurenzahl
+        destination = f"nets/bucket_{low}_{high}{f'_{number}' if balance else ''}.nnue"
         files[destination] = path
-        spec.append(f"{low}-{high}:{destination}")
+        spec.append(f"{low}-{high}{balance}:{destination}")
     command = ["engine_uci", "--net-buckets", ",".join(spec)]
     if tablebases:
         command += ["--tablebase-dir", str(tablebases)]  # gross, deshalb nicht kopiert

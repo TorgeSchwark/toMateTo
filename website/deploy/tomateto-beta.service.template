@@ -1,0 +1,35 @@
+[Unit]
+Description=ToMateTo Vorschau (@NAME@, mit Passwort)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=@USER@
+WorkingDirectory=@WEBSITE@
+EnvironmentFile=/etc/@NAME@.env
+# serve.py haelt den Port offen und tauscht die Versionen ohne Ausfall aus.
+ExecStart=/usr/bin/python3 -u serve.py --port @PORT@
+ExecReload=/bin/kill -HUP $MAINPID
+Restart=on-failure
+RestartSec=3
+# SIGTERM zuerst nur an serve.py: der Server beendet laufende Anfragen und
+# seine Engine-Prozesse selbst.
+KillMode=mixed
+TimeoutStopSec=100
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=full
+# Die echte Seite geht vor: die Vorschau ist nachrangig, hoechstens ein Kern und begrenzter Speicher.
+Nice=15
+CPUWeight=20
+CPUQuota=100%
+TasksMax=400
+IOWeight=20
+# MemoryMax wirkt nur, wenn der Kernel den Speicher-Controller hat. Auf dem Pi steht in /proc/cmdline
+# cgroup_disable=memory: dort ist die Grenze ohne Wirkung. Der OOM-Killer trifft deshalb zuerst die
+# Vorschau (hoher Wert), falls der Speicher je knapp wird - nie die echte Seite.
+MemoryMax=1500M
+OOMScoreAdjust=500
+
+[Install]
+WantedBy=multi-user.target

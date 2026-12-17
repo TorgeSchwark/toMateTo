@@ -6,6 +6,10 @@
 //         [--threads 2] [--game datei.txt]    (nur dieses eine Spiel)
 //         [--search standard] [--search-other standard]   (Suchverfahren, siehe search.h)
 //         [--policy fokus.pol] [--policy-other fokus.pol]  (Fokus-Netz je Seite)
+//         [--decide 0.52] [--sigmas 3] [--min-games 60]
+//           aufhoeren, sobald die Punktzahl um mehr als `sigmas` Standardfehler
+//           ueber oder unter `decide` liegt (nach mindestens `min-games`
+//           Partien): Die Entscheidung stuende auch nach allen Partien fest.
 //
 // Jede Eroeffnung wird zweimal gespielt, mit vertauschten Farben. Zufaellige
 // Eroeffnungszuege sorgen dafuer, dass die Partien verschieden sind. Nach 200
@@ -60,6 +64,8 @@ int main(int argc, char** argv) {
     bool extended_games = false, plain_other = false;
     int walls_first[3] = {-1, -1, 0}, walls_other[3] = {-1, -1, 0}; // Sperrfeld-Bewertung je Seite (-1: Vorgabe)
     uint64_t nodes = 0, first_seed = 1000000000ULL;
+    double decide = -1.0, sigmas = 3.0; // vorzeitiges Ende (decide < 0: aus)
+    int min_games = 60;
     for (int i = 1; i < argc; ++i) {
         const std::string a = argv[i];
         if (i + 1 >= argc) { std::fprintf(stderr, "value missing for %s\n", a.c_str()); return 1; }
@@ -73,6 +79,9 @@ int main(int argc, char** argv) {
         else if (a == "--nodes") nodes = std::stoull(v);
         else if (a == "--first-seed") first_seed = std::stoull(v);
         else if (a == "--game") game_file = v;
+        else if (a == "--decide") decide = std::stod(v);
+        else if (a == "--sigmas") sigmas = std::stod(v);
+        else if (a == "--min-games") min_games = std::stoi(v);
         else if (a == "--max-plies") max_plies = std::stoi(v);
         else if (a == "--extend") extended_games = std::stoi(v) != 0;
         // "plain": die zweite Seite bewertet Figuren ohne die erweiterten Regeln
@@ -134,9 +143,22 @@ int main(int argc, char** argv) {
     long net_depth = 0, other_depth = 0;
     std::mutex mutex;
     std::atomic<int> next{0};
+    std::atomic<bool> decided{false};
     const int jobs = static_cast<int>(list.size()) * pairs;
+    // Steht die Entscheidung fest? (aufrufen mit gesperrtem mutex)
+    auto clear_enough = [&]() {
+        const double n = static_cast<double>(total.games());
+        if (decide < 0 || n < min_games) return false;
+        // Ein gedachter halber Sieg und eine halbe Niederlage: nur Remis oder
+        // nur Siege duerfen keine Unsicherheit von null ergeben
+        const double w = total.wins + 0.5, l = total.losses + 0.5, m = n + 1;
+        const double mean = (w + 0.5 * total.draws) / m;
+        const double variance =
+            (w * (1 - mean) * (1 - mean) + total.draws * (0.5 - mean) * (0.5 - mean) + l * mean * mean) / m;
+        return std::abs(total.rate() - decide) > sigmas * std::sqrt(variance / n);
+    };
     auto worker = [&]() {
-        for (;;) {
+        while (!decided) {
             const int job = next.fetch_add(1);
             if (job >= jobs) return;
             const std::size_t which = static_cast<std::size_t>(job / pairs);
@@ -205,6 +227,7 @@ int main(int argc, char** argv) {
             std::lock_guard<std::mutex> lock(mutex);
             net_depth += a;
             other_depth += b;
+            if (clear_enough()) decided = true; // nach ganzen Paaren: beide Farben zaehlen
             if ((total.games() % 40) == 0) {
                 report("  so far", total);
                 std::fflush(stdout);

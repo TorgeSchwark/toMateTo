@@ -49,6 +49,7 @@ from errors import ApiError  # noqa: E402
 from admin_guard import AdminGuard  # noqa: E402
 from backups import Backups  # noqa: E402
 from movegen import START_FEN, Movegen, MovegenError  # noqa: E402
+from puzzles import Puzzles, start_rating  # noqa: E402
 from rules import rating_change  # noqa: E402
 from storage import Storage  # noqa: E402
 
@@ -850,6 +851,25 @@ def test_matches(base: str, runtime: Path) -> None:
     anton.refused(409, f"/api/matches/{match}/move", {"move": [12, 28, -1, 1], "ply": 4}, containing="Ende")
     anton.refused(409, f"/api/matches/{match}/resign", {})
 
+    # Freundschaftsspiel: gleiche Partie, aber Elo und Bilanz bleiben, wie sie sind
+    invite = anton.ok("/api/invites", {"to": berta.id, "variant_id": standard_id, "color": "w", "friendly": True})
+    incoming = berta.ok("/api/overview")["incoming"]
+    check(incoming[0]["friendly"] is True, "the invitation says it is a friendly game")
+    friendly = berta.ok(f"/api/invites/{invite['id']}/accept", {})["match_id"]
+    check(anton.ok(f"/api/matches/{friendly}")["friendly"] is True, "the match view says it is friendly")
+    move_by_squares(anton, friendly, "f2", "f3")
+    move_by_squares(berta, friendly, "e7", "e5")
+    move_by_squares(anton, friendly, "g2", "g4")
+    final = move_by_squares(berta, friendly, "d8", "h4")
+    check(final["status"] == "finished" and final["white_delta"] == 0, "friendly game ends without a change")
+    check(rating(berta) == 1016 and rating(anton) == 984, f"friendly game keeps Elo: {rating(berta)} / {rating(anton)}")
+    me = anton.ok("/api/status")["user"]
+    check((me["wins"], me["losses"], me["draws"]) == (0, 1, 0), "friendly game is not in the record")
+    stats = berta.ok(f"/api/profile/{anton.id}")["stats"]
+    check([e["unrated"] for e in stats["elo"]] == [False, True] and stats["start"] == 1000
+          and stats["elo"][0]["r"] == 984, f"profile history: rated loss, then friendly game: {stats['elo']}")
+    check(stats["games"][0]["game"] == "Standardschach" and stats["games"][0]["played"] == 2, "games per variant")
+
     # Aufgeben mit unterschiedlicher Wertung; beide gleichzeitig -> nur einmal
     match = new_match(anton, berta, standard_id)
     move_by_squares(anton, match, "e2", "e4")
@@ -956,6 +976,630 @@ def test_matches(base: str, runtime: Path) -> None:
 
 
 # ---------------------------------------------------------------- gegen die Engine
+
+def test_social(base: str, runtime: Path) -> None:
+    """Freunde, Nachrichten, Fernschach und die Spielsuche."""
+    guest = Client(base)
+    ada, ben, cy = register(base, "FreundAda"), register(base, "FreundBen"), register(base, "FreundCy")
+    standard_id = guest.ok("/api/variants")["variants"][0]["id"]
+    for path in ("/api/friends", "/api/messages"):
+        guest.refused(401, path)
+    check(ada.ok("/api/friends") == {"friends": [], "incoming": [], "outgoing": []}, "no friends at the start")
+    found = [p["name"] for p in ada.ok("/api/players?q=freundb")["players"]]
+    check(found == ["FreundBen"], f"player search by name: {found}")
+
+    # Schreiben nur mit Freunden oder Gegnern einer Partie
+    ada.refused(403, f"/api/messages/{ben.id}", {"body": "Hallo"}, containing="Freunden")
+    ada.refused(400, "/api/friends", {"to": ada.id})
+    ada.refused(404, "/api/friends", {"to": 999999})
+    ada.ok("/api/friends", {"to": ben.id})
+    ada.refused(409, "/api/friends", {"to": ben.id}, containing="unterwegs")
+    check(ben.ok("/api/status")["friend_requests"] == 1, "badge counts the friend request")
+    check([p["name"] for p in ben.ok("/api/friends")["incoming"]] == ["FreundAda"], "Ben sees the request")
+    ben.refused(404, f"/api/friends/{cy.id}/accept", {})
+    ada.refused(404, f"/api/friends/{ben.id}/accept", {})   # die eigene Anfrage nicht selbst annehmen
+    ben.ok(f"/api/friends/{ada.id}/accept", {})
+    check([p["name"] for p in ada.ok("/api/friends")["friends"]] == ["FreundBen"], "friends on both sides")
+    ada.refused(409, "/api/friends", {"to": ben.id}, containing="befreundet")
+
+    # Nachrichten
+    ada.refused(400, f"/api/messages/{ben.id}", {"body": "   "})
+    ada.refused(400, f"/api/messages/{ben.id}", {"body": "x" * 501})
+    ada.ok(f"/api/messages/{ben.id}", {"body": "Hallo Ben <b>fett</b>"})
+    check(ben.ok("/api/status")["unread_messages"] == 1, "unread message is counted")
+    thread = ben.ok(f"/api/messages/{ada.id}")
+    check([m["body"] for m in thread["messages"]] == ["Hallo Ben <b>fett</b>"], f"thread text kept as text: {thread}")
+    check(ben.ok("/api/status")["unread_messages"] == 0, "reading marks messages as seen")
+    ben.ok(f"/api/messages/{ada.id}", {"body": "Hi Ada"})
+    after = ada.ok(f"/api/messages/{ben.id}?after={thread['messages'][0]['id']}")["messages"]
+    check([m["body"] for m in after] == ["Hi Ada"], f"only new messages after id: {after}")
+    check(ada.ok("/api/messages")["conversations"][0]["name"] == "FreundBen", "conversation list")
+    cy.refused(403, f"/api/messages/{ada.id}", {"body": "Hallo"})
+    ada.ok(f"/api/friends/{ben.id}/remove", {})
+    check(ada.ok("/api/friends")["friends"] == [], "friend removed")
+    ben.ok(f"/api/friends", {"to": ada.id})
+    ada.ok("/api/friends", {"to": ben.id})      # er hat zuerst gefragt: das ist eine Zusage
+    check(len(ada.ok("/api/friends")["friends"]) == 1, "asking someone who asked you means yes")
+
+    # Fernschach: mehrere Anfragen gleichzeitig, keine Zeitgrenze
+    slow = ada.ok("/api/invites", {"to": ben.id, "variant_id": standard_id, "color": "w", "slow": True})["id"]
+    ada.refused(409, "/api/invites", {"to": ben.id, "variant_id": standard_id, "color": "w", "slow": True},
+                containing="schon geschickt")
+    ada.ok("/api/invites", {"to": cy.id, "variant_id": standard_id, "color": "w", "slow": True})
+    live = ada.ok("/api/invites", {"to": cy.id, "variant_id": standard_id, "color": "w"})["id"]
+    banner = ben.ok("/api/status")["invite"]
+    check(banner and banner["id"] == slow and banner["slow"] and banner["from"] == "FreundAda",
+          f"the invitation stays in the status: {banner}")
+    match_id = ben.ok(f"/api/invites/{slow}/accept", {})["match_id"]
+    check(ben.ok("/api/status")["invite"] is None, "no banner after accepting")
+    view = ada.ok(f"/api/matches/{match_id}")
+    check(view["slow"] is True and view["claim_after"] >= 30 * 24 * 3600, "correspondence games never time out quickly")
+    sql(runtime, "UPDATE matches SET last_move = last_move - 10000000 WHERE id = ?", (match_id,))
+    move_by_squares(ada, match_id, "e2", "e4")
+    sql(runtime, "UPDATE matches SET last_move = last_move - 1000000 WHERE id = ?", (match_id,))
+    ada.refused(409, f"/api/matches/{match_id}/claim", {}, containing="noch nicht")
+    ada.ok(f"/api/invites/{live}/cancel", {})
+
+    # Spielsuche
+    dan, eva = register(base, "SucheDan"), register(base, "SucheEva")
+    dan.refused(400, "/api/seek", {"variant_id": "x"})
+    dan.refused(404, "/api/seek", {"variant_id": 999999})
+    first = dan.ok("/api/seek", {"variant_id": standard_id})
+    check(first["state"] == "waiting" and not first["fallback"], f"searching: {first}")
+    check(first["rating"] == 1000, "the search knows the rating")
+    second = eva.ok("/api/seek", {"variant_id": standard_id})
+    check(second["state"] == "matched", f"second searcher is paired at once: {second}")
+    again = dan.ok("/api/seek", {"variant_id": standard_id})
+    check(again["state"] == "matched" and again["match_id"] == second["match_id"], "first searcher learns the match")
+    names = {dan.ok(f"/api/matches/{second['match_id']}")[k]["name"] for k in ("white", "black")}
+    check(names == {"SucheDan", "SucheEva"}, f"the paired match has both players: {names}")
+    # nach zehn Sekunden: Vorschlag Engine; die Suche der Anderen wird gezeigt
+    sql(runtime, "SELECT 1")
+    third = dan.ok("/api/seek", {"variant_id": standard_id})
+    check(third["state"] == "waiting" and third["others"] == [], f"alone again: {third}")
+    dan.ok("/api/seek/stop", {})
+    gone = eva.ok("/api/seek", {"variant_id": standard_id})
+    check(gone["state"] == "waiting" and gone["searching"] == 1, f"stopped searches vanish: {gone}")
+    eva.ok("/api/seek/stop", {})
+
+    # Profile
+    png = ("data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==")
+    view = guest.ok(f"/api/profile/{ada.id}")
+    check(view["name"] == "FreundAda" and view["avatar"] == 0 and view["relation"] == "none", f"public profile: {view}")
+    guest.refused(404, "/api/profile/999999")
+    ada.refused(400, "/api/profile", {"bio": "x" * 401})
+    ada.refused(400, "/api/profile", {"theme": "neon"})
+    ada.refused(400, "/api/profile", {"avatar": "data:image/png;base64,AAAA"})
+    ada.refused(400, "/api/profile", {"avatar": "https://example.org/x.png"})
+    updated = ada.ok("/api/profile", {"bio": "Ich spiele <i>gern</i> Schach.", "theme": "blau", "avatar": png})
+    check(updated["bio"] == "Ich spiele <i>gern</i> Schach." and updated["theme"] == "blau" and updated["avatar"] == 1,
+          f"profile saved: {updated}")
+    status, picture, headers = guest.request(f"/profile/avatar/{ada.id}")
+    check(status == 200 and headers.get("Content-Type") == "image/png" and picture[1:4] == b"PNG", "avatar is served")
+    check(ada.ok("/api/status")["theme"] == "blau", "the theme is in the status")
+    check(ben.ok(f"/api/profile/{ada.id}")["relation"] == "friends", "relation as seen by a friend")
+    check(cy.ok(f"/api/profile/{ada.id}")["relation"] in ("none", "asking", "asked"), "relation as seen by others")
+    visitor = Client(base, "Besucher")
+    visitor.ok("/api/guest", {"name": "ProfilGast"})
+    visitor.refused(403, "/api/profile", {"avatar": png}, containing="Gäste")
+    ada.ok("/api/profile", {"avatar": ""})
+    check(guest.request(f"/profile/avatar/{ada.id}")[0] == 404, "avatar removed")
+    gone = register(base, "ProfilWeg")
+    gone.ok(f"/api/friends", {"to": ada.id})
+    gone.ok("/api/profile", {"bio": "bald weg", "avatar": png})
+    gone.ok("/api/account/delete", {"password": PASSWORD, "delete_games": False})
+    check(sql(runtime, "SELECT COUNT(*) FROM friendships WHERE a_id = ? OR b_id = ?", (gone.id, gone.id))[0][0] == 0,
+          "deleting an account removes its friendships")
+    check(sql(runtime, "SELECT COUNT(*) FROM profiles WHERE user_id = ?", (gone.id,))[0][0] == 0, "... and its profile")
+    check(guest.request(f"/profile/avatar/{gone.id}")[0] == 404, "... and its picture")
+
+
+def test_engine_levels(base: str, runtime: Path) -> None:
+    """Acht Stufen mit Elo: gewertet wie Spieler, aber ohne Zug zurueck und nie fuer Gaeste."""
+    from engine_levels import EngineRatings, LADDER, pick_line
+    guest = Client(base)
+    levels = guest.ok("/api/engine-levels")
+    for kind in ("chess", "variant"):
+        check([l["id"] for l in levels[kind]] == [f"l{n}" for n in range(1, 9)], f"{kind} ladder: {levels[kind]}")
+        check([l["elo"] for l in levels[kind]] == sorted(l["elo"] for l in levels[kind]), "the ladder rises")
+    player = register(base, "StufenSpieler")
+    player.refused(400, "/api/engine-game", {"color": "w", "level": "l9"}, containing="Spielstufe")
+    player.refused(400, "/api/engine-game", {"color": "w", "level": 3}, containing="Spielstufe")
+    free_all_slots(runtime)
+    started = player.ok("/api/engine-game", {"color": "w", "level": "l3"})
+    check(started["level"] == "l3" and started["level_name"] == "Einsteiger" and started["engine_elo"] == 1150
+          and started["rated"] is True, f"the level shows in the game: {started}")
+    player.ok(f"/api/engine-game/{started['id']}/move", {"move": "e2e4", "ply": 0})
+    moved = player.ok(f"/api/engine-game/{started['id']}/think", {"ply": 1})
+    check(moved["ply"] == 2, f"a weak level still answers: {moved['ply']}")
+    undone = player.ok(f"/api/engine-game/{started['id']}/undo", {})
+    check(undone["rated"] is False, "taking a move back makes the game unrated")
+    player.ok(f"/api/engine-game/{started['id']}/resign", {})
+    check(rating(player) == 1000, "an unrated game changes nothing")
+    free_all_slots(runtime)
+
+    # die Wertung selbst
+    directory = Path(tempfile.mkdtemp(prefix="levels-"))
+    database = Database(directory / "levels.db")
+    with database.connect() as db:
+        for number, (name, rating_now, guest_flag) in enumerate((("a", 1000, 0), ("g", 1000, 1)), start=1):
+            db.execute("INSERT INTO users (id, name, name_key, password, rating, created, last_seen, guest) "
+                       "VALUES (?, ?, ?, 'x', ?, 0, 0, ?)", (number, name, name, rating_now, guest_flag))
+    ratings = EngineRatings(database)
+    with database.transaction() as db:
+        check(ratings.settle(db, 1, "chess", "l4", 1.0, 3) is None, "too few moves: nothing is rated")
+        check(ratings.settle(db, 2, "chess", "l4", 1.0, 20) is None, "guests are never rated")
+        check(ratings.settle(db, 1, "chess", "xx", 1.0, 20) is None, "an unknown level is never rated")
+        won = ratings.settle(db, 1, "chess", "l4", 1.0, 20)        # Stufe 4 (1350) gegen 1000: ein dicker Gewinn
+        check(won is not None and 10 <= won <= 16, f"beating a stronger level: {won}")
+    table = {l["id"]: l for l in ratings.table("chess")}
+    check(table["l4"]["elo"] < 1350 and table["l4"]["games"] == 1, f"the level lost a little: {table['l4']}")
+    check({l["elo"] for l in ratings.table("variant")} == {e for _, _, e in LADDER}, "the other kind is untouched")
+    with database.transaction() as db:
+        for _ in range(300):      # die Stufe sinkt nie weit unter ihre Eichung
+            ratings.settle(db, 1, "chess", "l4", 1.0, 20)
+        check(ratings.rating(db, "chess", "mittel") >= 1350 - 250, "a level stays near its calibration")
+        check(db.execute("SELECT wins FROM users WHERE id = 1").fetchone()["wins"] == 301, "the player's record counts")
+    import random as _random
+    lines = [{"mate": False, "score": 50, "moves": ["a"]}, {"mate": False, "score": 40, "moves": ["b"]},
+             {"mate": False, "score": -900, "moves": ["c"]}]
+    picked = {pick_line(lines, 100, 30.0, _random.Random(n))["moves"][0] for n in range(200)}
+    check(picked == {"a", "b"}, f"weak play never picks a blunder beyond the margin: {picked}")
+    mate = [{"mate": True, "score": 2, "moves": ["m"]}, {"mate": False, "score": 900, "moves": ["x"]}]
+    check(pick_line(mate, 900, 500.0, _random.Random(1))["moves"][0] == "m", "a mate in reach is always played")
+    shutil.rmtree(directory, ignore_errors=True)
+
+
+def test_leaderboards_and_960(base: str, runtime: Path) -> None:
+    """Bestenlisten (Spieler, Siege je Spiel, Stufen, Raetsel), Chess960-Start, Blind-Modus und Info-Knopf."""
+    from movegen import random_960_fen
+    anyone = Client(base)
+    players = anyone.ok("/api/leaderboard")
+    check(players["kind"] == "players" and isinstance(players["rows"], list), f"players board: {players}")
+    check([r["rating"] for r in players["rows"]] == sorted((r["rating"] for r in players["rows"]), reverse=True),
+          "the player board is sorted by Elo")
+    engines = anyone.ok("/api/leaderboard?kind=engines")
+    check(len(engines["rows"]) == 16 and all("rating" in r and "games" in r for r in engines["rows"]),
+          f"both ladders are listed: {len(engines['rows'])}")
+    puzzles = anyone.ok("/api/leaderboard?kind=puzzles")
+    check(puzzles["kind"] == "puzzles" and isinstance(puzzles["rows"], list), "the puzzle board answers")
+    wins = anyone.ok("/api/leaderboard?kind=wins&game=" + "x" * 200)
+    check(wins["rows"] == [] and isinstance(wins["games"], list), "an unknown game gives an empty list")
+    check(anyone.ok("/api/leaderboard?kind=nonsense")["kind"] == "players", "an unknown kind falls back to players")
+    page = anyone.request("/top")[1].decode()
+    check("boardKind" in page and "boardGame" in page, "the top page has the leaderboard dropdowns")
+
+    # Chess960: gueltige Grundreihe
+    for _ in range(200):
+        fen = random_960_fen()
+        rank = fen.split("/")[0]
+        bishops = [i for i, c in enumerate(rank) if c == "b"]
+        check(len(rank) == 8 and sorted(rank) == sorted("rnbqkbnr") and bishops[0] % 2 != bishops[1] % 2
+              and rank.index("r") < rank.index("k") < rank.rindex("r"), f"a valid 960 row: {rank}")
+        check(fen.split()[0].split("/")[7] == rank.upper() and fen.split()[2] == "-", "mirrored, without castling")
+    player = register(base, "Chess960Spieler")
+    free_all_slots(runtime)
+    normal_game = player.ok("/api/engine-game", {"color": "w", "level": "l1"})
+    check(normal_game["fen"].startswith("rnbqkbnr/"), "default games start normally")
+    free_all_slots(runtime)
+    strict = player.ok("/api/engine-game", {"color": "w", "level": "l1", "chess960": "yes"})
+    check(strict["fen"].startswith("rnbqkbnr/"), "only a real true switches 960 on")
+    free_all_slots(runtime)
+    started = None
+    for _ in range(12):
+        started = player.ok("/api/engine-game", {"color": "w", "level": "l1", "chess960": True})
+        if not started["fen"].startswith("rnbqkbnr/"):
+            break
+        free_all_slots(runtime)
+    check(started is not None and not started["fen"].startswith("rnbqkbnr/") and " - - " in started["fen"],
+          f"a shuffled start: {started['fen']}")
+    check(len(started["legal"]) >= 18 if "legal" in started else True, "the shuffled start has moves")
+    player.ok(f"/api/engine-game/{started['id']}/resign", {})
+    free_all_slots(runtime)
+
+    # Blind-Modus und Info-Knopf stehen auf den Spielseiten
+    for path, needles in (("/chess", ("chess960", "blindBox")), ("/computer", ("blindBox",)),
+                          ("/play", ("blindBox", "chess960")), ("/local", ("local960", "LOCAL")),
+                          ("/match", ("blindBox", "infoBox")), ("/duels", ("infoBox",)),
+                          ("/lobby", ("friendly", "seekStart")), ("/puzzles", ("infoBox",))):
+        text = anyone.request(path)[1].decode()
+        for needle in needles:
+            check(needle in text, f"{path} has {needle}")
+
+    # 960 fuer alle Spiele: Probestellung mit Startwert, gleicher Wert -> gleiche Aufstellung
+    standard_id = next(v for v in anyone.ok("/api/variants")["variants"] if v["builtin"])["id"]
+    plain = anyone.ok(f"/api/variants/{standard_id}/state", {"moves": []})
+    mixed = anyone.ok(f"/api/variants/{standard_id}/state", {"moves": [], "chess960": 4711})
+    again = anyone.ok(f"/api/variants/{standard_id}/state", {"moves": [], "chess960": 4711})
+    check(mixed["cells"] != plain["cells"] and mixed["cells"] == again["cells"] and "definition" in mixed,
+          "a 960 trial start is shuffled and repeatable")
+    check(sorted(map(str, mixed["cells"][:8])) == sorted(map(str, plain["cells"][:8])), "960 keeps the same pieces")
+    check(mixed["cells"][8:16] == plain["cells"][8:16], "960 leaves the pawns alone")
+
+    # 960 und Blind gegen einen Menschen: beides steht in der Einladung und in der Partie
+    white, black = register(base, "Blind960Weiss"), register(base, "Blind960Schwarz")
+    invite = white.ok("/api/invites", {"to": black.id, "variant_id": standard_id, "color": "w",
+                                       "chess960": True, "blind": True, "friendly": True})
+    incoming = black.ok("/api/overview")["incoming"][0]
+    check(incoming["chess960"] is True and incoming["blind"] is True, f"the invitation shows 960 and blind: {incoming}")
+    match = black.ok(f"/api/invites/{invite['id']}/accept", {})["match_id"]
+    view = white.ok(f"/api/matches/{match}")
+    check(view["chess960"] is True and view["blind"] is True, "the match knows 960 and blind")
+    check("chess960" in view["definition"] and view["state"]["cells"][:8] != plain["cells"][:8],
+          "the match starts from a shuffled row")
+    check(view["state"]["cells"][56:64] == [[c[0], 1] for c in view["state"]["cells"][:8]],
+          "black mirrors the white row")
+    first = view["state"]["legal"][0]
+    moved = white.ok(f"/api/matches/{match}/move", {"move": first[:4], "ply": 0})
+    check(moved["ply"] == 1, "a move in the 960 match works")
+    active = black.ok("/api/overview")["active"][0]
+    check(active["chess960"] is True and active["blind"] is True, "the running match shows 960 and blind")
+    white.ok(f"/api/matches/{match}/resign", {})
+    normal = white.ok("/api/invites", {"to": black.id, "variant_id": standard_id, "color": "w", "chess960": "yes"})
+    check(black.ok("/api/overview")["incoming"][0]["chess960"] is False, "only a real true switches 960 on")
+    white.ok(f"/api/invites/{normal['id']}/cancel", {})
+
+
+def test_original_games_and_levels(base: str, runtime: Path) -> None:
+    """Raetsel und Turniere nur fuer Original-Spiele; Raetsel-Schwierigkeit; die Pipeline fuer neue Spiele."""
+    guest = Client(base)
+    owner = register(base, "OriginalBauer")
+    side_id = owner.ok("/api/variants", tiny_variant(name="Nebenspiel"))["id"]
+    definition = json.dumps(tiny_variant(name="Nebenspiel"), ensure_ascii=False)
+    standard = json.dumps(variants.standard_chess(), ensure_ascii=False)
+    mate1 = [[13, 21, -1, 0], [52, 36, -1, 1], [14, 30, -1, 1]]
+    for number, (rating_now, game, text) in enumerate(((300, "Standardschach", standard), (1000, "Standardschach", standard),
+                                                       (1300, "Standardschach", standard), (1600, "Standardschach", standard),
+                                                       (1000, "Nebenspiel", definition)), start=1):
+        sql(runtime, "INSERT INTO puzzles (uid, game, definition, start, solution, mate_in, rating) VALUES (?, ?, ?, ?, ?, 1, ?)",
+            (f"lv-{number}", game, text, json.dumps(mate1), json.dumps([[59, 31, -1, 0]]), rating_now))
+    names = [g["name"] for g in guest.ok("/api/puzzles")["games"]]
+    check("Standardschach" in names and "Nebenspiel" not in names, f"puzzles only for original games: {names}")
+    levels = guest.ok("/api/puzzles")["levels"]
+    check(levels["easy"] >= 1 and levels["medium"] >= 1 and levels["hard"] >= 1 and levels["expert"] >= 1, f"levels counted: {levels}")
+    runner = register(base, "StufenLeser")
+    runner.refused(400, "/api/puzzles/next", {"level": "unmoeglich"}, containing="Schwierigkeit")
+    seen = {}
+    for level in ("easy", "medium", "hard", "expert"):
+        view = runner.ok("/api/puzzles/next", {"game": "Standardschach", "level": level})
+        seen[level] = view["level"]
+        check(view["level"] == level and view["game"] == "Standardschach", f"asked for {level}, got {view['level']}")
+        runner.ok(f"/api/puzzles/{view['id']}/giveup", {})
+    check(sorted(seen) == sorted(seen.values()), "each level gives a puzzle of that level")
+    side_view = runner.request("/api/puzzles/next", {"game": "Nebenspiel"})
+    check(side_view[0] == 404, "no puzzles for a game that is not original")
+
+    # der Betreiber macht das Spiel zum Original
+    check(guest.request(f"/api/admin/variants/{side_id}/original/set", {})[0] == 401, "only the admin marks originals")
+    guest.ok(f"/api/admin/variants/{side_id}/original/set", {}, ADMIN)
+    check("Nebenspiel" in [g["name"] for g in guest.ok("/api/puzzles")["games"]], "an original game gets its puzzles")
+    check(guest.request("/api/admin/variants/1/original/set", {}, ADMIN)[0] == 404, "the built-in chess needs no mark")
+    guest.ok(f"/api/admin/variants/{side_id}/original/clear", {}, ADMIN)
+    check("Nebenspiel" not in [g["name"] for g in guest.ok("/api/puzzles")["games"]], "and loses them again")
+
+    # Turniere: weitere nur fuer Original-Spiele
+    folder = runtime / "tournament-nebenspiel"
+    folder.mkdir(exist_ok=True)
+    (folder / "index.json").write_text(json.dumps({"title": "Nebenspiel", "ready": True, "games": [{"number": 1}]}))
+    (folder / "game-1.json").write_text(json.dumps({"number": 1, "moves": []}))
+    main_folder = runtime / "tournament"
+    main_folder.mkdir(exist_ok=True)
+    (main_folder / "index.json").write_text(json.dumps({"title": "Standardschach", "ready": True, "games": [{"number": 1}]}))
+    (main_folder / "game-1.json").write_text(json.dumps({"number": 1, "moves": []}))
+    listed = lambda: [t["title"] for t in guest.ok("/api/tournament").get("tournaments", [])]
+    check("Nebenspiel" not in listed(), f"no tournament list entry for a normal game: {listed()}")
+    guest.ok(f"/api/admin/variants/{side_id}/original/set", {}, ADMIN)
+    check("Nebenspiel" in listed(), f"... but for an original one: {listed()}")
+    guest.ok(f"/api/admin/variants/{side_id}/original/clear", {}, ADMIN)
+    shutil.rmtree(folder)
+    shutil.rmtree(main_folder)
+
+    # die Pipeline: Stand und Trockenlauf
+    website = Path(__file__).resolve().parents[1]
+    environment = {**os.environ, "TOMATETO_RUNTIME": str(runtime)}
+    done = subprocess.run([sys.executable, str(website / "game_pipeline.py"), "status"], capture_output=True, text=True,
+                          env=environment, timeout=60)
+    check(done.returncode == 0 and "Nebenspiel" in done.stdout and "Standardschach" in done.stdout, f"pipeline status: {done.stdout[:200]} {done.stderr[:200]}")
+    dry = subprocess.run([sys.executable, str(website / "game_pipeline.py"), "run", "Nebenspiel", "--dry-run"], capture_output=True,
+                         text=True, env=environment, timeout=60)
+    check(dry.returncode == 0 and all(step in dry.stdout for step in ("original", "training", "insights", "puzzles", "tournament"))
+          and "--site-game Nebenspiel" in dry.stdout, f"dry run lists every step: {dry.stdout[:300]}")
+    check(sql(runtime, "SELECT original FROM variants WHERE id = ?", (side_id,))[0][0] == 0, "a dry run changes nothing")
+    marked = subprocess.run([sys.executable, str(website / "game_pipeline.py"), "run", "Nebenspiel", "--steps", "original"],
+                            capture_output=True, text=True, env=environment, timeout=60)
+    check(marked.returncode == 0 and sql(runtime, "SELECT original FROM variants WHERE id = ?", (side_id,))[0][0] == 1, "the first step marks the game")
+    blocked = subprocess.run([sys.executable, str(website / "game_pipeline.py"), "run", "Nebenspiel", "--steps", "puzzles"],
+                             capture_output=True, text=True, env={**environment, "TOMATETO_TRAINING_ALLOWED": "0"}, timeout=60)
+    check(blocked.returncode != 0 and "gesperrt" in (blocked.stdout + blocked.stderr), "heavy steps are refused where training is forbidden")
+    unknown = subprocess.run([sys.executable, str(website / "game_pipeline.py"), "run", "Nebenspiel", "--steps", "quatsch"],
+                             capture_output=True, text=True, env=environment, timeout=60)
+    check(unknown.returncode != 0, "an unknown step is refused")
+    sql(runtime, "DELETE FROM variants WHERE id = ?", (side_id,))
+
+
+def test_puzzles(base: str, runtime: Path) -> None:
+    """Raetsel: genau eine Loesung, Tipps, Wertung fuer Spieler und Raetsel."""
+    guest = Client(base)
+    definition = variants.standard_chess()
+    text = json.dumps(definition, ensure_ascii=False)
+    mate1 = {"start": [[13, 21, -1, 0], [52, 36, -1, 1], [14, 30, -1, 1]], "solution": [[59, 31, -1, 0]]}
+    mate2 = {"start": [[12, 28, -1, 1], [52, 36, -1, 1], [5, 26, -1, 0], [57, 42, -1, 0]],
+             "solution": [[3, 39, -1, 0], [62, 45, -1, 0], [39, 53, -1, 0]]}
+    for number, (item, mate_in, rating_now) in enumerate(((mate1, 1, 800), (mate2, 2, 1200), (mate1, 1, 900)), start=1):
+        start = item["start"] if number != 3 else item["start"][:2] + [[14, 30, -1, 1]]
+        sql(runtime, "INSERT INTO puzzles (uid, game, definition, start, solution, mate_in, rating) VALUES (?, ?, ?, ?, ?, ?, ?)",
+            (f"test-{number}", "Standardschach", text, json.dumps(start), json.dumps(item["solution"]), mate_in, rating_now))
+    overview = guest.ok("/api/puzzles")
+    check(overview["games"] == [{"name": "Standardschach", "count": 3}] and overview["player"] is None, f"overview: {overview}")
+    guest.refused(401, "/api/puzzles/next", {})
+    anna = register(base, "RaetselAnna")
+    first = anna.ok("/api/puzzles/next", {"game": "Standardschach"})
+    check(first["status"] == "open" and first["step"] == 0 and "solution" not in first, f"a fresh puzzle hides the solution: {sorted(first)}")
+    again = anna.ok("/api/puzzles/next", {})
+    check(again["id"] == first["id"], "an open puzzle comes back until it is finished")
+    anna.refused(400, f"/api/puzzles/{first['id']}/move", {"move": [0, 63, -1, 0]}, containing="nicht erlaubt")
+    anna.refused(400, f"/api/puzzles/{first['id']}/move", {"move": "e2e4"}, containing="Ungültig")
+    anna.refused(409, f"/api/puzzles/{first['id']}/explore", {"step": 0, "line": []}, containing="beendet")
+    # das Raetsel mit dem Matt in 2
+    sql(runtime, "DELETE FROM puzzle_runs WHERE user_id = ?", (anna.id,))
+    two = next(i for i in range(1, 8) if sql(runtime, "SELECT mate_in FROM puzzles WHERE id = ?", (i,)) and
+               sql(runtime, "SELECT uid FROM puzzles WHERE id = ?", (i,))[0][0] == "test-2")
+    sql(runtime, "INSERT INTO puzzle_runs (user_id, puzzle_id, started) VALUES (?, ?, 0)", (anna.id, two))
+    view = anna.ok(f"/api/puzzles/{two}")
+    check(view["color"] == "w" and view["mate_in"] == 2, f"two-move puzzle: {view['color']} {view['mate_in']}")
+    hint1 = anna.ok(f"/api/puzzles/{two}/hint", {})
+    check(hint1["hints"] == 1 and hint1["piece"] == "Dame" and hint1["from"] == 3 and "to" not in hint1, f"first hint: {hint1}")
+    hint2 = anna.ok(f"/api/puzzles/{two}/hint", {})
+    check(hint2["to"] == 39 and anna.ok(f"/api/puzzles/{two}/hint", {})["hints"] == 2, f"second hint shows the target: {hint2}")
+    step = anna.ok(f"/api/puzzles/{two}/move", {"move": [3, 39, -1, 0]})
+    check(step["correct"] and step["step"] == 2 and step["reply"] == [62, 45, -1, 0] and step["status"] == "open",
+          f"the defender answers: {step.get('step')} {step.get('reply')}")
+    done = anna.ok(f"/api/puzzles/{two}/move", {"move": [39, 53, -1, 0]})
+    check(done["status"] == "solved" and done["delta"] == 0 and "solution" in done, f"solved with hints: {done.get('status')} {done.get('delta')}")
+    check(anna.ok("/api/puzzles")["player"] == {"rating": 1000, "solved": 1, "failed": 0}, "hints give no Elo")
+    check(sql(runtime, "SELECT attempts, rating FROM puzzles WHERE id = ?", (two,))[0] == (1, 1200.0), "... and do not change the puzzle")
+    anna.refused(409, f"/api/puzzles/{two}/move", {"move": [3, 39, -1, 0]}, containing="beendet")
+    # die Loesung durchklicken
+    at0 = anna.ok(f"/api/puzzles/{two}/at/0")
+    at1 = anna.ok(f"/api/puzzles/{two}/at/1")
+    at3 = anna.ok(f"/api/puzzles/{two}/at/3")
+    check(at0["step"] == 0 and at0["total"] == 3 and "move" not in at0, f"step 0 is the start: {at0.get('step')} {at0.get('total')}")
+    check(at1["move"] == [3, 39, -1, 0] and at1["piece"] == "Dame" and at1["solver"] is True, f"step 1: {at1.get('move')} {at1.get('piece')}")
+    check(at3["solver"] is True and at3["state"]["cells"] != at0["state"]["cells"], "the last step differs from the start")
+    anna.refused(404, f"/api/puzzles/{two}/at/9", containing="Züge")
+    # ein Raetsel ohne Tipp loesen und eines verfehlen
+    view = anna.ok("/api/puzzles/next", {"game": "Standardschach"})
+    check(view["mate_in"] == 1, "the next one is a mate in one")
+    rating_before = sql(runtime, "SELECT rating FROM puzzles WHERE id = ?", (view["id"],))[0][0]
+    solved = anna.ok(f"/api/puzzles/{view['id']}/move", {"move": [59, 31, -1, 0]})
+    check(solved["status"] == "solved" and solved["delta"] > 0, f"solved without hints gives Elo: {solved.get('delta')}")
+    after = anna.ok("/api/puzzles")["player"]
+    check(after["rating"] > 1000 and after["solved"] == 2, f"rating went up: {after}")
+    check(sql(runtime, "SELECT rating FROM puzzles WHERE id = ?", (view["id"],))[0][0] < rating_before, "the puzzle became easier")
+    last = anna.ok("/api/puzzles/next", {"game": "Standardschach"})
+    anna.refused(409, f"/api/puzzles/{last['id']}/at/1", containing="beendet")
+    failed = anna.ok(f"/api/puzzles/{last['id']}/move", {"move": [48, 40, -1, 0]})
+    check(failed["status"] == "failed" and failed["delta"] < 0 and failed["solution"], f"a wrong move ends the puzzle: {failed.get('status')} {failed.get('delta')}")
+    # nach dem Ende darf man ausprobieren: eigene Zuege fuer beide Seiten, die Engine bewertet mit
+    explore = f"/api/puzzles/{last['id']}/explore"
+    tried = anna.ok(explore, {"step": 0, "line": [[48, 40, -1, 0]]})
+    check(tried["state"]["turn"] != last["state"]["turn"] and tried["last"] == [48, 40, -1, 0] and tried["state"]["legal"],
+          f"the tried move is on the board and the other side may answer: {tried.get('last')}")
+    check(anna.ok(explore, {"step": 0, "line": []})["state"]["cells"] == last["state"]["cells"], "without moves: the puzzle position")
+    anna.refused(400, explore, {"step": 0, "line": [[0, 63, -1, 0]]}, containing="nicht erlaubt")
+    anna.refused(400, explore, {"step": 0, "line": "e2e4"}, containing="Zugfolge")
+    anna.refused(404, explore, {"step": 9, "line": []}, containing="Züge")
+    anna.refused(404, "/api/puzzles/next", {"game": "Standardschach"}, containing="Keine neuen")
+    # ein anderes Matt als das gespeicherte: gilt und steht dann auch auf dem Brett
+    for number, kind, stored in ((4, "mate", [48, 40, -1, 0]), (5, "material", [59, 31, -1, 0])):
+        sql(runtime, "INSERT INTO puzzles (uid, game, definition, start, solution, mate_in, rating, kind, themes) "
+            "VALUES (?, ?, ?, ?, ?, 1, 900, ?, ?)",
+            (f"test-{number}", "Standardschach", text, json.dumps(mate1["start"]), json.dumps([stored]), kind,
+             json.dumps(["fork"] if kind == "material" else [])))
+    alt_id, material_id = (sql(runtime, "SELECT id FROM puzzles WHERE uid = ?", (f"test-{n}",))[0][0] for n in (4, 5))
+    for pid in (alt_id, material_id):
+        sql(runtime, "INSERT INTO puzzle_runs (user_id, puzzle_id, started) VALUES (?, ?, 0)", (anna.id, pid))
+    alt = anna.ok(f"/api/puzzles/{alt_id}/move", {"move": [59, 31, -1, 0]})
+    check(alt["status"] == "solved" and alt["last"] == [59, 31, -1, 0] and alt["state"]["status"] == "checkmate",
+          f"another mate counts and is the one on the board: {alt.get('status')} {alt.get('last')}")
+    check(anna.ok(f"/api/puzzles/{alt_id}")["last"] == [59, 31, -1, 0], "... also when the page is loaded again")
+    mat = anna.ok(f"/api/puzzles/{material_id}")
+    check(mat["kind"] == "material", "material puzzles are marked")
+    check("themes" not in mat, "the theme is not shown before the end (it would be a hint)")
+    wrong = anna.ok(f"/api/puzzles/{material_id}/move", {"move": [48, 40, -1, 0]})
+    check(wrong["status"] == "failed", "in a material puzzle only the stored move counts")
+    check(wrong["themes"] == ["fork"], f"after the end the theme is shown: {wrong.get('themes')}")
+    # zwei gleichwertige Loesungen: beide gelten, der gespielte Zug steht auf dem Brett
+    sql(runtime, "INSERT INTO puzzles (uid, game, definition, start, solution, mate_in, rating, alts) VALUES (?, ?, ?, ?, ?, 1, 900, ?)",
+        ("test-6", "Standardschach", text, json.dumps(mate1["start"]), json.dumps([[48, 40, -1, 0]]), json.dumps([[[59, 31, -1, 0]]])))
+    both_id = sql(runtime, "SELECT id FROM puzzles WHERE uid = 'test-6'")[0][0]
+    sql(runtime, "INSERT INTO puzzle_runs (user_id, puzzle_id, started) VALUES (?, ?, 0)", (anna.id, both_id))
+    second = anna.ok(f"/api/puzzles/{both_id}/move", {"move": [59, 31, -1, 0]})
+    check(second["status"] == "solved" and second["correct"] and second["last"] == [59, 31, -1, 0] and second["solution"] == [[59, 31, -1, 0]],
+          f"the second solution is accepted and executed: {second.get('status')} {second.get('last')}")
+    check(anna.ok(f"/api/puzzles/{both_id}/at/1")["move"] == [59, 31, -1, 0], "... and stepping through shows that line")
+    sql(runtime, "DELETE FROM puzzles WHERE uid IN ('test-4', 'test-5', 'test-6')")
+    # Raetsel-Dateien: Motive und Start-Elo kommen mit; was aus den Dateien verschwindet, wird nicht mehr gestellt
+    folder = Path(tempfile.mkdtemp(prefix="puzzle-files-"))
+    material = {"start": mate1["start"], "solution": [[59, 31, -1, 0]], "mate_in": 1, "kind": "material",
+                "themes": ["fork", "quiet"], "rating": 1234, "legal": 30}
+    mate = {"start": mate2["start"], "solution": mate2["solution"], "mate_in": 2, "legal": 30}
+    files = Database(folder / "files.db")
+
+    def import_file(items: list) -> dict:
+        (folder / "Standardschach-t1.json").write_text(json.dumps({"game": definition, "puzzles": items}), encoding="utf-8")
+        Puzzles(files, Movegen(runtime / "bin" / "vmg_cli"), folder)
+        with files.connect() as db:
+            return {row["kind"]: row for row in db.execute("SELECT * FROM puzzles")}
+
+    rows = import_file([material, mate])
+    check(json.loads(rows["material"]["themes"]) == ["fork", "quiet"] and rows["material"]["rating"] == 1234,
+          f"themes and start rating come from the file: {dict(rows['material'])}")
+    check(rows["mate"]["rating"] == start_rating(2, 30) and not rows["mate"]["retired"], "mate puzzles keep the old rating")
+    rows = import_file([material, dict(mate, themes=["back_rank"])])
+    check(json.loads(rows["mate"]["themes"]) == ["back_rank"], f"themes added to an existing mate puzzle are taken over: {rows['mate']['themes']}")
+    rows = import_file([mate])
+    check(rows["material"]["retired"] == 1 and rows["mate"]["retired"] == 0, "a puzzle gone from the files is retired")
+    rows = import_file([dict(material, solution=[[48, 40, -1, 0]], themes=["pin"]), mate])
+    check(rows["material"]["retired"] == 0 and json.loads(rows["material"]["solution"]) == [[48, 40, -1, 0]]
+          and json.loads(rows["material"]["themes"]) == ["pin"], "back in a file: active again, with the new solution")
+    shutil.rmtree(folder, ignore_errors=True)
+    visitor = Client(base, "Besucherin")
+    visitor.ok("/api/guest", {"name": "RaetselGast"})
+    seen = visitor.ok("/api/puzzles/next", {})
+    gave = visitor.ok(f"/api/puzzles/{seen['id']}/giveup", {})
+    check(gave["status"] == "failed" and gave["delta"] is None, f"guests practise without Elo: {gave.get('delta')}")
+
+
+def test_rush(base: str, runtime: Path) -> None:
+    """Raetsel-Rush: Zeit, drei Fehler, Punkte, Bestwerte, Profil."""
+    text = json.dumps(variants.standard_chess(), ensure_ascii=False)
+    start = [[13, 21, -1, 0], [52, 36, -1, 1], [14, 30, -1, 1]]
+    sql(runtime, "DELETE FROM puzzles")      # nur die Raetsel dieses Tests
+    for number, rating in enumerate((500, 600, 700, 800, 900, 1000, 1100), start=1):
+        sql(runtime, "INSERT INTO puzzles (uid, game, definition, start, solution, mate_in, rating) VALUES (?, ?, ?, ?, ?, 1, ?)",
+            (f"rush-{number}", "Standardschach", text, json.dumps(start), json.dumps([[59, 31, -1, 0]]), rating))
+    guest = Client(base)
+    check(guest.ok("/api/rush")["modes"][0]["id"] == "rush3" and guest.ok("/api/rush")["stats"] == [], "rush overview is public")
+    guest.refused(401, "/api/rush/start", {"game": "Standardschach", "mode": "rush3"})
+    ria = register(base, "RushRia")
+    ria.refused(400, "/api/rush/start", {"game": "Standardschach", "mode": "nie"}, containing="Art")
+    ria.refused(404, "/api/rush/start", {"game": "Gibtsnicht", "mode": "rush3"}, containing="keine Rätsel")
+    run = ria.ok("/api/rush/start", {"game": "Standardschach", "mode": "rush3"})
+    check(run["status"] == "open" and 175 <= run["left"] <= 180 and run["score"] == 0 and run["strikes"] == 0, f"a fresh run: {run.get('left')}")
+    check("legal" in run["puzzle"]["state"] and "solution" not in run["puzzle"] and "solution" not in run, "the run hides the solution")
+    first_rating_ok = run["puzzle"]["level"] in ("easy", "medium")
+    check(first_rating_ok, "the first puzzle is an easy one")
+    rid = run["id"]
+    ria.refused(400, f"/api/rush/{rid}/move", {"move": [0, 63, -1, 0]}, containing="nicht erlaubt")
+    ria.refused(400, f"/api/rush/{rid}/move", {"move": "e2e4"}, containing="Ungültig")
+    solved = ria.ok(f"/api/rush/{rid}/move", {"move": [59, 31, -1, 0]})
+    check(solved["correct"] and solved["solved"] and solved["score"] == 1 and solved["status"] == "open", f"a solved puzzle scores: {solved.get('score')}")
+    check(solved["puzzle"]["id"] != run["puzzle"]["id"], "the next puzzle follows at once")
+    wrong = ria.ok(f"/api/rush/{rid}/move", {"move": [48, 40, -1, 0]})
+    check(not wrong["correct"] and wrong["strikes"] == 1 and wrong["score"] == 1 and wrong["status"] == "open", f"a mistake: {wrong.get('strikes')}")
+    skipped = ria.ok(f"/api/rush/{rid}/skip", {})
+    check(skipped["strikes"] == 2 and skipped["status"] == "open", "skipping counts as a mistake")
+    third = ria.ok(f"/api/rush/{rid}/move", {"move": [48, 40, -1, 0]})
+    check(third["status"] == "done" and third["reason"] == "strikes" and third["score"] == 1 and "puzzle" not in third, f"three mistakes end the run: {third.get('reason')}")
+    late = ria.ok(f"/api/rush/{rid}/move", {"move": [59, 31, -1, 0]})
+    check(late["late"] and late["score"] == 1, "moves after the end change nothing")
+    stats = ria.ok("/api/rush")["stats"]
+    check(stats == [{"game": "Standardschach", "modes": {"rush3": {"best": 1, "today": 1, "runs": 1}}}], f"stats: {stats}")
+    # Zeit: der Server beendet den Lauf
+    timed = ria.ok("/api/rush/start", {"game": "Standardschach", "mode": "rush5"})
+    check(290 <= timed["left"] <= 300, "five minutes")
+    sql(runtime, "UPDATE puzzle_rush SET ends = ? WHERE id = ?", (int(time.time()) - 30, timed["id"]))
+    over = ria.ok(f"/api/rush/{timed['id']}/move", {"move": [59, 31, -1, 0]})
+    check(over["status"] == "done" and over["reason"] == "time" and over["score"] == 0 and over.get("late"), f"time is up: {over.get('reason')}")
+    # Ueberleben: keine Zeitgrenze; ein neuer Lauf beendet den alten; alle Raetsel geloest = Ende
+    survive = ria.ok("/api/rush/start", {"game": "Standardschach", "mode": "survival"})
+    check(survive["left"] is None and survive["limit"] == 0, "survival has no time limit")
+    check(ria.ok("/api/rush")["current"]["id"] == survive["id"], "an open run comes back after reloading")
+    again = ria.ok("/api/rush/start", {"game": "Standardschach", "mode": "survival"})
+    check(ria.ok(f"/api/rush/{survive['id']}")["status"] == "done" and again["id"] != survive["id"], "a new run ends the old one")
+    current, seen_levels = again, []
+    for _ in range(7):
+        seen_levels.append(current["puzzle"]["level"])
+        current = ria.ok(f"/api/rush/{again['id']}/move", {"move": [59, 31, -1, 0]})
+        if current["status"] != "open":
+            break
+    check(current["status"] == "done" and current["reason"] == "empty" and current["score"] == 7, f"all puzzles solved: {current.get('reason')} {current.get('score')}")
+    check(seen_levels[0] in ("easy", "medium") and seen_levels[-1] in ("easy", "medium", "hard"), "the puzzles get harder")
+    # Bestenlisten und Profil
+    top = guest.ok("/api/rush/top?mode=survival&period=all&game=Standardschach")["rows"]
+    check(top and top[0]["name"] == "RushRia" and top[0]["best"] == 7, f"leaderboard: {top}")
+    check(guest.ok("/api/rush/top?mode=survival&period=day")["rows"][0]["best"] == 7, "today's leaderboard")
+    check(guest.ok("/api/rush/top?mode=rush5")["rows"] == [], "a mode nobody finished with points is empty")
+    guest.refused(400, "/api/rush/top?mode=nie", containing="Art")
+    profile = guest.ok(f"/api/profile/{ria.id}")
+    check(profile["rush"][0]["game"] == "Standardschach" and profile["rush"][0]["modes"]["survival"]["best"] == 7, "the profile lists the bests per game")
+    other = register(base, "RushOtto")
+    other.refused(404, f"/api/rush/{rid}", containing="nicht")
+    sql(runtime, "DELETE FROM puzzles")
+    sql(runtime, "DELETE FROM puzzle_rush")
+
+
+class Keyed(Client):
+    """Ein Client mit Hilfsprogramm-Schluessel (statt Anmeldung)."""
+    def __init__(self, base: str, key: str):
+        super().__init__(base)
+        self.key = key
+
+
+def test_contrib(base: str, runtime: Path) -> None:
+    """Mithelfen: Kopplung, Pruefaufgabe, eingeschickte Raetsel werden nachgespielt."""
+    import urllib.request
+
+    def call(path, body=None, key=None):
+        headers = {"Content-Type": "application/json"}
+        if key:
+            headers["X-Contrib-Key"] = key
+        request = urllib.request.Request(base + path, data=json.dumps(body).encode() if body is not None else None, headers=headers)
+        try:
+            with urllib.request.urlopen(request, timeout=30) as response:
+                return response.status, json.loads(response.read())
+        except urllib.error.HTTPError as error:
+            return error.code, json.loads(error.read() or b"{}")
+
+    text = json.dumps(variants.standard_chess(), ensure_ascii=False)
+    prefix = [[12, 28, -1, 1], [52, 36, -1, 1], [5, 26, -1, 0], [57, 42, -1, 0]]
+    mate2 = {"start": prefix, "solution": [[3, 39, -1, 0], [62, 45, -1, 0], [39, 53, -1, 0]]}
+    mate1 = {"start": prefix + [[3, 39, -1, 0], [62, 45, -1, 0]], "solution": [[39, 53, -1, 0]]}
+    sql(runtime, "DELETE FROM puzzles")
+    for number in range(1, 4):
+        sql(runtime, "INSERT INTO puzzles (uid, game, definition, start, solution, mate_in, rating) VALUES (?, 'Standardschach', ?, ?, ?, 1, 700)",
+            (f"c-{number}", text, json.dumps(mate1["start"]), json.dumps(mate1["solution"])))
+    # Kopplung
+    status, pair = call("/api/contrib/pair", {"name": "Test-PC"})
+    check(status == 200 and len(pair["code"]) == 9 and pair["code"][4] == "-", f"pairing code: {pair.get('code')}")
+    check(call("/api/contrib/pair/poll", {"secret": pair["secret"]})[1]["status"] == "waiting", "waiting for approval")
+    guest = Client(base)
+    guest.ok("/api/guest", {"name": "HelferGast"})
+    guest.refused(403, "/api/contrib/pair/approve", {"code": pair["code"]}, containing="Konto")
+    helper = register(base, "HelferHeidi")
+    helper.refused(404, "/api/contrib/pair/approve", {"code": "AAAA-AAAA"}, containing="Code")
+    helper.ok("/api/contrib/pair/approve", {"code": pair["code"].lower()})
+    helper.refused(409, "/api/contrib/pair/approve", {"code": pair["code"]}, containing="benutzt")
+    status, got = call("/api/contrib/pair/poll", {"secret": pair["secret"]})
+    key = got.get("key", "")
+    check(got["status"] == "ok" and len(key) > 20 and got["user"] == "HelferHeidi", "the program receives its key")
+    check(call("/api/contrib/pair/poll", {"secret": pair["secret"]})[1]["status"] == "expired", "the key is handed out only once")
+    check(call("/api/contrib/games")[0] == 401 and call("/api/contrib/games", key="falsch")[0] == 401, "no key, no access")
+    status, games = call("/api/contrib/games", key=key)
+    names = [g["name"] for g in games["games"]]
+    check(status == 200 and names[0] == "Standardschach" and not games["verified"] and games["games"][0]["definition"]["width"] == 8, f"game list: {names}")
+    # ohne bestandene Pruefaufgabe wird nichts angenommen
+    status, body = call("/api/contrib/puzzles", {"game": "Standardschach", "puzzles": [mate1]}, key)
+    check(status == 403 and "Prüfaufgabe" in body["error"], f"unverified machines are refused: {status}")
+    status, task = call("/api/contrib/challenge", key=key)
+    check(status == 200 and len(task["tasks"]) == 3 and "solution" not in json.dumps(task), "the challenge hides the answers")
+    status, bad = call("/api/contrib/challenge", {"id": task["id"], "moves": [[0, 1, -1, 0]] * 3}, key)
+    check(bad["verified"] is False, "a wrong answer fails")
+    task = call("/api/contrib/challenge", key=key)[1]
+    check(call("/api/contrib/challenge", {"id": task["id"], "moves": [[39, 53, -1, 0]] * 3}, key)[1]["verified"] is True, "a right answer verifies")
+    check(call("/api/contrib/challenge", {"id": task["id"], "moves": [[39, 53, -1, 0]] * 3}, key)[0] == 404, "a challenge works only once")
+    # Raetsel einreichen
+    broken = {"start": prefix + [[0, 63, -1, 0]], "solution": [[39, 53, -1, 0]]}
+    early = {"start": prefix[:2], "solution": [[3, 39, -1, 0]]}
+    no_mate = {"start": prefix + [[3, 39, -1, 0], [62, 45, -1, 0]], "solution": [[39, 38, -1, 0]]}
+    status, body = call("/api/contrib/puzzles", {"game": "Standardschach", "puzzles": [mate1, mate2, mate1, broken, early, no_mate, "x"]}, key)
+    check(status == 200 and body["accepted"] == 2 and body["rejected"] == 5, f"checked by replaying: {body}")
+    reasons = " ".join(body["reasons"])
+    check("illegal" in reasons and "früh" in reasons and "im Matt" in reasons and "Gibt es schon" in reasons, f"reasons: {reasons}")
+    rows = sql(runtime, "SELECT mate_in, checked, contributor FROM puzzles WHERE contributor IS NOT NULL ORDER BY mate_in")
+    check(len(rows) == 2 and rows[0][:2] == (1, 1) and rows[1][:2] == (2, 0) and rows[0][2] == helper.id,
+          f"stored with origin and check level: {rows}")
+    check(call("/api/contrib/puzzles", {"game": "Gibtsnicht", "puzzles": [mate1]}, key)[0] == 404, "unknown game")
+    check(call("/api/contrib/puzzles", {"game": "Standardschach", "puzzles": [mate1] * 11}, key)[0] == 400, "batches are limited")
+    mine = helper.ok("/api/contrib/mine")
+    check(mine["total"] == 2 and mine["keys"][0]["verified"] and mine["leaders"][0]["name"] == "HelferHeidi", f"thanks data: {mine['total']}")
+    # Widerruf
+    helper.ok(f"/api/contrib/keys/{mine['keys'][0]['id']}/revoke", {})
+    check(call("/api/contrib/games", key=key)[0] == 401, "a revoked key stops working")
+    sql(runtime, "DELETE FROM puzzles")
+    sql(runtime, "DELETE FROM contrib_items")
+
 
 def start_game(client: Client, color: str = "w"):
     return client.json("/api/engine-game", {"color": color})
@@ -1152,6 +1796,96 @@ def test_new_rules_and_review(base: str, env: dict, runtime: Path) -> None:
         rival.refused(404, f"/api/matches/{match}/at/2", containing="So viele Züge")
         guest.refused(401, f"/api/matches/{match}/at/0")
         owner.ok(f"/api/matches/{match}/abort", {})
+
+
+def test_remote_workers(base: str, runtime: Path, env: dict) -> None:
+    """Fremde Rechner rechnen mit: Anmeldung, Freigabe, Arbeit, Sperren, Schutz der Netze."""
+    import threading
+    sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "worker"))
+    import tomateto_worker as tw
+    if not (runtime / "bin" / "vplay").exists():
+        deploy(env, "variants")
+    anyone = Client(base)
+    reply = anyone.ok("/api/worker/register", {"name": "Test-Laptop", "threads": 4})
+    token = reply["token"]
+    check(reply["approved"] is False and len(token) > 30 and len(reply["code"]) == 12, f"registered: {reply.keys()}")
+    stranger = {"X-Worker-Token": "falsch"}
+    check(anyone.request("/api/worker/poll", {"slots": 1, "kinds": ["vplay"]}, stranger)[0] == 401, "an unknown token is refused")
+    check(anyone.request("/worker/net?path=x", None, stranger)[0] == 403, "an unknown token gets no net")
+    mine = {"X-Worker-Token": token}
+    for path in ("../../etc/passwd", "../server.py", "", "/etc/passwd"):
+        check(anyone.request("/worker/net?path=" + path, None, mine)[0] in (403, 404), f"no path trick: {path!r}")
+    waiting = anyone.ok("/api/worker/poll", {"slots": 1, "code": reply["code"], "kinds": ["vplay"]}, mine)
+    check(waiting["approved"] is False and waiting["jobs"] == [], "unapproved workers get no work")
+    listing = anyone.ok("/api/admin/workers", None, ADMIN)
+    check(len(listing["workers"]) == 1 and listing["workers"][0]["approved"] is False, "the admin sees it waiting")
+    check(anyone.request("/api/admin/workers")[0] == 401, "the admin list needs the admin")
+    for _ in range(12):
+        anyone.request("/api/worker/register", {"name": "x", "threads": 1})
+    check(anyone.request("/api/worker/register", {"name": "x", "threads": 1})[0] == 429, "registering is rate limited")
+
+    worker_id = listing["workers"][0]["id"]
+    anyone.ok(f"/api/admin/workers/{worker_id}/approve", {}, ADMIN)
+    server = tw.Server(base, token)
+    worker = tw.Worker(server, runtime / "bin" / "vplay", 2, 1)
+    worker.nets = runtime / "worker_nets"
+    check(worker.code == reply["code"], "worker and server run the same code version")
+    threading.Thread(target=worker.loop, daemon=True).start()
+    deadline = time.time() + 40
+    while time.time() < deadline and not any(w["online"] for w in anyone.ok("/api/admin/workers", None, ADMIN)["workers"]):
+        time.sleep(0.5)
+    check(any(w["online"] and w["code_ok"] for w in anyone.ok("/api/admin/workers", None, ADMIN)["workers"]), "the worker is online")
+
+    row = lambda: next(w for w in anyone.ok("/api/admin/workers", None, ADMIN)["workers"] if w["id"] == worker_id)
+    player = register(base, "WorkerSpieler")
+    free_all_slots(runtime)
+    standard_id = player.ok("/api/variants", tiny_variant(name="Arbeitertest"))["id"]
+    check(anyone.ok("/api/admin/settings", None, ADMIN)["compute_mode"] == "local", "by default only this machine calculates")
+    anyone.ok("/api/admin/settings", {"compute_mode": "remote_first"}, ADMIN)
+    jobs_before = row()["jobs"]
+    game = player.ok("/api/variant-engine", {"variant_id": standard_id, "color": "w", "level": "l2"})
+    url = f"/api/variant-engine/{game['id']}"
+    moved = player.ok(url + "/move", {"move": quiet_move(game["state"]), "ply": 0})
+    answered = player.ok(url + "/think", {"ply": moved["ply"], "seconds": 0.2})
+    check(answered["ply"] == 2, f"the computer answered: {answered['ply']}")
+    time.sleep(1)
+    after = row()
+    check(after["jobs"] > jobs_before and after["failed"] == 0, f"the move was calculated by the worker: {after}")
+
+    anyone.ok(f"/api/admin/workers/{worker_id}/revoke", {}, ADMIN)
+    time.sleep(1)
+    move_two = player.ok(url + "/move", {"move": quiet_move(answered["state"]), "ply": 2})
+    again = player.ok(url + "/think", {"ply": move_two["ply"], "seconds": 0.2})
+    check(again["ply"] == 4, "without the worker the server calculates itself")
+    check(row()["jobs"] == after["jobs"], "a blocked worker gets no work")
+    # remote_only: faellt die Rechenleistung weg, pausiert die Partie - der Pi rechnet nicht
+    anyone.refused(400, "/api/admin/settings", {"compute_mode": "quatsch"}, ADMIN)
+    check(anyone.ok("/api/admin/settings", None, ADMIN)["idle_training"] is False, "training never starts by itself")
+    check(anyone.ok("/api/admin/settings", {"compute_mode": "remote_only"}, ADMIN)["compute_mode"] == "remote_only", "mode switched")
+    anyone.ok(f"/api/admin/workers/{worker_id}/approve", {}, ADMIN)
+    deadline = time.time() + 30
+    while time.time() < deadline and anyone.ok("/api/status")["compute_paused"]:
+        time.sleep(0.5)
+    check(anyone.ok("/api/status")["compute_paused"] is False, "with a worker nothing is paused")
+    jobs_mid = row()["jobs"]
+    third = player.ok(url + "/move", {"move": quiet_move(again["state"]), "ply": 4})
+    done_three = player.ok(url + "/think", {"ply": third["ply"], "seconds": 0.2})
+    time.sleep(1)
+    check(done_three["ply"] == 6 and row()["jobs"] > jobs_mid, "in remote_only the worker calculates")
+    anyone.ok(f"/api/admin/workers/{worker_id}/revoke", {}, ADMIN)
+    check(anyone.ok("/api/status")["compute_paused"] is True, "everybody is told that computing power is gone")
+    four = player.ok(url + "/move", {"move": quiet_move(done_three["state"]), "ply": 6})
+    status, data = player.json(url + "/think", {"ply": four["ply"], "seconds": 0.2})
+    check(status == 503 and data.get("code") == "no_compute" and "pausiert" in data["error"], f"the game pauses: {status} {data}")
+    still = player.ok("/api/variant-engine")["game"]
+    check(still["status"] == "active" and still["ply"] == 7, f"the paused game stays alive: {still['status']} {still['ply']}")
+    check(anyone.ok("/api/admin/settings", {"compute_mode": "local"}, ADMIN)["compute_mode"] == "local", "mode back to local")
+    resumed = player.ok(url + "/think", {"ply": four["ply"], "seconds": 0.2})
+    check(resumed["ply"] == 8, "in local mode the server calculates again")
+    anyone.ok(f"/api/admin/workers/{worker_id}/delete", {}, ADMIN)
+    sql(runtime, "DELETE FROM variants WHERE name = 'Arbeitertest'")   # das Spielelimit ist global
+    check(anyone.request("/api/worker/poll", {"slots": 1, "kinds": ["vplay"]}, mine)[0] == 401, "a deleted worker is out")
+    free_all_slots(runtime)
 
 
 # ---------------------------------------------------------------- eigene Spiele gegen den Computer
@@ -1395,13 +2129,16 @@ def test_variant_engine(base: str, env: dict, runtime: Path) -> None:
     check(info["name"] == "Gegnertest" and info["engine"]["trained"] is False
           and info["engine"]["label"].startswith("Untrainiert – Bewertung nach den Spielregeln"),
           f"new game: instant opponent with the rule evaluation: {info}")
-    check([level["id"] for level in info["levels"]] == ["anfaenger", "mittel", "stark"]
+    check([level["id"] for level in info["levels"]] == [f"l{n}" for n in range(1, 9)]
+          and info["levels"][0]["elo"] == 800 and info["levels"][-1]["elo"] == 2000
           and info["default_level"] == "mittel", f"levels offered: {info}")
     owner.refused(400, "/api/variant-engine", {"variant_id": variant_id, "color": "w", "level": "profi"},
                   containing="Spielstufe")
     owner.refused(400, "/api/variant-engine", {"variant_id": variant_id, "color": "w", "level": 3},
                   containing="Spielstufe")
-    for level, label in (("anfaenger", "Anfänger"), ("mittel", "Mittel"), ("stark", "Stark")):
+    for level, label in (("anfaenger", "Anfänger"), ("mittel", "Mittel"), ("stark", "Stark"), ("l1", "Neuling"),
+                         ("l3", "Einsteiger"), ("l5", "Fortgeschritten"), ("l6", "Stark"), ("l7", "Sehr stark"),
+                         ("l8", "Meister")):
         trial = owner.ok("/api/variant-engine", {"variant_id": variant_id, "color": "b", "level": level})
         opened = owner.ok(f"/api/variant-engine/{trial['id']}/think", {"ply": 0, "seconds": 0.3})
         check(opened["ply"] == 1 and opened["level"] == level and opened["level_name"] == label,
@@ -2805,7 +3542,7 @@ def main() -> None:
 
     runtime = (args.runtime or Path(tempfile.mkdtemp(prefix="tomateto-test-"))).resolve()
     env = {**os.environ, "TOMATETO_RUNTIME": str(runtime), "TOMATETO_ADMIN_PASSWORD": ADMIN_PASSWORD,
-           "TOMATETO_REGISTER_LIMIT": "500", "PYTHONDONTWRITEBYTECODE": "1", "TOMATETO_VOTE_AGE_SECONDS": "3600",
+           "TOMATETO_PUZZLES_DIR": str(runtime / "no_puzzles"), "TOMATETO_REGISTER_LIMIT": "500", "PYTHONDONTWRITEBYTECODE": "1", "TOMATETO_VOTE_AGE_SECONDS": "3600",
            # schnelle Zuege, kein Rechnen im Hintergrund (eigene Tests schalten es ein)
            "TOMATETO_THINK_SECONDS": "0.3", "TOMATETO_MATCHES_PER_PLAYER": "100", "TOMATETO_PONDER": "0", "TOMATETO_IDLE_TRAINING": "0",
            "TOMATETO_MAX_SEARCHES": "2",
@@ -2851,6 +3588,14 @@ def main() -> None:
                                ("tournament and about", lambda: test_tournament_and_about(base, runtime)),
                                ("own games", lambda: test_variants(base)),
                                ("player vs player", lambda: test_matches(base, runtime)),
+                               ("friends and chat", lambda: test_social(base, runtime)),
+                               ("engine levels", lambda: test_engine_levels(base, runtime)),
+                               ("puzzles", lambda: test_puzzles(base, runtime)),
+                               ("puzzle rush", lambda: test_rush(base, runtime)),
+                               ("contributing", lambda: test_contrib(base, runtime)),
+                               ("original games and levels", lambda: test_original_games_and_levels(base, runtime)),
+                               ("leaderboards and 960", lambda: test_leaderboards_and_960(base, runtime)),
+                               ("remote workers", lambda: test_remote_workers(base, runtime, env)),
                                ("engine games", lambda: test_engine_games(base, runtime)),
                                ("waiting list", lambda: test_waitlist(base, runtime)),
                                ("own games vs computer", lambda: test_variant_engine(base, env, runtime)),

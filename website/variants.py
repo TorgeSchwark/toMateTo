@@ -2,7 +2,7 @@
 
 Format einer Variante (JSON):
   {"name": str, "width": 3..20, "height": 3..20, "castle_step": 2..7,
-   "pieces": [{"name": str, "image": 0..19,
+   "pieces": [{"name": str, "image": 0..21,
                "slides": [[ziehen, schlagen] x 8],   # N,NO,O,SO,S,SW,W,NW
                                                      # Weite; 0 = nicht, -1 = unbegrenzt
                "jumps": [[dx, dy, ziehen, schlagen]],
@@ -33,11 +33,16 @@ Zugrichtung gedreht.
 
 from __future__ import annotations
 
+import copy
+import functools
+import json
+import random
+
 from movegen import Movegen
 
 MIN_SIZE, MAX_SIZE = 3, 20
 MAX_TYPES = 20
-IMAGE_COUNT = 20
+IMAGE_COUNT = 22
 MAX_ROYALS = 4
 MAX_SLIDE = MAX_SIZE - 1
 UNLIMITED = -1
@@ -304,7 +309,14 @@ def to_protocol(variant: dict) -> str:
         words += ["evolve", len(evolving)]
         for number, to in evolving:
             words += [number, ANY_CODE if to == ANY else to]
-    return " ".join(str(word) for word in words)
+    return " ".join(map(str, words))
+
+
+@functools.lru_cache(maxsize=64)
+def protocol_of(definition: str) -> str:
+    """to_protocol fuer die gespeicherte Beschreibung (JSON-Text): Partien fragen sie
+    bei jeder Ansicht - fuer dieselbe wird nur einmal gerechnet."""
+    return to_protocol(json.loads(definition))
 
 
 def _square(variant: dict, index: int) -> str:
@@ -383,3 +395,77 @@ def standard_chess() -> dict:
         piece("Springer", 4, [(1, 0), (6, 0)], jumps=knight),
         pawn,
     ]}
+
+
+# ---------------------------------------------------------------- 960 fuer jedes Spiel
+
+def _color_bound(piece: dict) -> bool:
+    """Erreicht die Figur nur Felder einer Farbe (wie der Laeufer)? Dann bleibt
+    sie beim Mischen auf ihrer Feldfarbe."""
+    if any(pair[0] or pair[1] for direction, pair in enumerate(piece["slides"]) if direction % 2 == 0):
+        return False
+    return all((jump[0] + jump[1]) % 2 == 0 for jump in piece["jumps"])
+
+
+def chess960(definition: dict, movegen: Movegen | None = None, rng=None) -> dict:
+    """Dasselbe Spiel mit gemischter Grundaufstellung (wie Chess960, fuer jedes Spiel):
+    Die Figuren ausser den Bauern tauschen ihre Startfelder innerhalb derselben Reihe,
+    Schwarz bekommt wie immer das Spiegelbild. Figuren, die nur Felder einer Farbe
+    erreichen, bleiben auf ihrer Feldfarbe. Rochade gibt es nicht. Die urspruengliche
+    Aufstellung steht unter "chess960" (fuer das trainierte Netz, siehe base_definition)."""
+    rng = rng or random.SystemRandom()
+    base = copy.deepcopy(base_definition(definition))
+    original = {"starts": [piece["start"] for piece in base["pieces"]],
+                "castle": [bool(piece.get("castle_partner")) for piece in base["pieces"]]}
+    rows: dict = {}
+    for number, piece in enumerate(base["pieces"]):
+        if not piece.get("pawn"):
+            for x, y in piece["start"]:
+                rows.setdefault(y, []).append((number, x))
+    fallback = None
+    for _ in range(80):
+        result = copy.deepcopy(base)
+        for piece in result["pieces"]:
+            piece["castle_partner"] = False
+            if not piece.get("pawn"):
+                piece["start"] = []
+        fits = True
+        for y, entries in sorted(rows.items()):
+            numbers = [number for number, _ in entries]
+            rng.shuffle(numbers)
+            for number in set(numbers):
+                if _color_bound(base["pieces"][number]):
+                    before = sorted((x + y) % 2 for n, x in entries if n == number)
+                    after = sorted((x + y) % 2 for n, (_, x) in zip(numbers, entries) if n == number)
+                    fits = fits and before == after
+            for number, (_, x) in zip(numbers, entries):
+                result["pieces"][number]["start"].append([x, y])
+        if not fits:
+            continue
+        result["chess960"] = original
+        if movegen is not None and _start_problem(result, movegen.variant_state(to_protocol(result), [])):
+            continue
+        fallback = fallback or result
+        # moeglichst nicht die alte Aufstellung (bei sehr wenigen Figuren kann es nicht anders sein)
+        if [piece["start"] for piece in result["pieces"]] != original["starts"]:
+            return result
+    if fallback is None:
+        fallback = copy.deepcopy(base)
+        for piece in fallback["pieces"]:
+            piece["castle_partner"] = False
+        fallback["chess960"] = original
+    return fallback
+
+
+def base_definition(definition: dict) -> dict:
+    """Die Regeln mit der urspruenglichen Aufstellung (ohne 960). An ihr haengt das
+    trainierte Netz des Spiels."""
+    original = definition.get("chess960")
+    if not isinstance(original, dict):
+        return definition
+    base = copy.deepcopy(definition)
+    del base["chess960"]
+    for piece, start, castle in zip(base["pieces"], original.get("starts", []), original.get("castle", [])):
+        piece["start"] = start
+        piece["castle_partner"] = castle
+    return base

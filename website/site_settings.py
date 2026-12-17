@@ -11,13 +11,16 @@ from storage import Storage
 NUMBERS = {"max_engine_games": (1, 12), "max_matches": (1, 500), "engine_idle_minutes": (1, 120), "claim_hours": (1, 720)}
 SWITCHES = ("registration_open", "pondering", "idle_training", "auto_limits")
 # Name -> hoechste Laenge
+# Name -> erlaubte Werte
+CHOICES = {"compute_mode": ("local", "remote_first", "remote_only")}
 TEXTS = {"notice": 300, "impressum": 4000, "privacy": 30000}
 
 
 class SiteSettings:
     def __init__(self, storage: Storage, defaults: dict):
         self.storage = storage
-        self.defaults = {**{name: "" for name in TEXTS}, "registration_open": True, "auto_limits": False, **defaults}
+        self.defaults = {**{name: "" for name in TEXTS}, "registration_open": True, "auto_limits": False,
+                         "compute_mode": "local", **defaults}
 
     def stored(self, name: str):
         """Der gespeicherte Wert, oder None, wenn nie etwas gespeichert wurde."""
@@ -26,6 +29,8 @@ class SiteSettings:
             return text if text else None
         if not text:
             return None
+        if name in CHOICES:
+            return text if text in CHOICES[name] else None
         if name in SWITCHES:
             return text == "1"
         try:
@@ -39,7 +44,7 @@ class SiteSettings:
         return self.defaults.get(name) if value is None else value
 
     def all(self) -> dict:
-        return {name: self.get(name) for name in (*NUMBERS, *SWITCHES, *TEXTS)}
+        return {name: self.get(name) for name in (*NUMBERS, *SWITCHES, *CHOICES, *TEXTS)}
 
     def save(self, changes: dict) -> None:
         """Nur die genannten Werte. Erst alles pruefen, dann alles speichern."""
@@ -54,6 +59,10 @@ class SiteSettings:
                 if type(value) is not bool:
                     raise ApiError(400, "invalid setting")
                 prepared[name] = "1" if value else "0"
+            elif name in CHOICES:
+                if value not in CHOICES[name]:
+                    raise ApiError(400, "invalid setting")
+                prepared[name] = value
             elif name in TEXTS:
                 if not isinstance(value, str) or len(value) > TEXTS[name]:
                     raise ApiError(400, "invalid setting")

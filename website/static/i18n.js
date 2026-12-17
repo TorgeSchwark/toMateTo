@@ -75,17 +75,38 @@ window.I18N = (() => {
   /* Das eingebaute Standardschach. */
   const BUILTIN_GAME = 'Standardschach';
   const gameName = name => name === BUILTIN_GAME ? t(name) : name;
-  // Die Figurennamen eines Spiels fuer die Anzeige (nur beim Standardschach).
-  function definition(def, name){
-    if (!english || !def || (name || def.name) !== BUILTIN_GAME) return def;
-    return { ...def, pieces: def.pieces.map(p => ({ ...p, name: t(p.name) })) };
+  /* Voreingestellte Figurennamen (pieces.js: PIECE_NAMES) erscheinen in jedem
+     Spiel in der gewaehlten Sprache - egal, in welcher es angelegt wurde. Eine
+     angehaengte Nummer ("Turm 2") bleibt, selbst gewaehlte Namen auch. */
+  let names = null;   // pieces.js laedt erst nach dieser Datei
+  function nameTable(){
+    if (!names){
+      names = new Map();
+      for (const german of window.PIECE_NAMES || []){
+        const other = window.LANG_EN && LANG_EN[german];
+        if (other) names.set(english ? german : other, english ? other : german);
+      }
+    }
+    return names;
+  }
+  function pieceName(name){
+    const [, base, number = ''] = /^(.*?)( \d+)?$/.exec(String(name));
+    const found = nameTable().get(base);
+    return found ? found + number : name;
+  }
+  // Ein Spiel fuer die Anzeige.
+  function definition(def){
+    if (!def || !def.pieces) return def;
+    return { ...def, pieces: def.pieces.map(p => ({ ...p, name: pieceName(p.name) })) };
   }
   // Ein Eintrag der Zugliste, wie ihn der Server schreibt (matches.py).
-  function moveText(text, name){
-    if (!english || typeof text !== 'string') return text;
-    let out = text.replace(' (eigene Figur)', ' ' + t('(eigene Figur)')).replace(' (Rochade)', ' ' + t('(Rochade)'));
-    if (name === BUILTIN_GAME)
-      out = out.replace(/König|Dame|Turm|Läufer|Springer|Bauer/g, piece => t(piece));
+  function moveText(text){
+    if (typeof text !== 'string') return text;
+    let out = !english ? text
+      : text.replace(' (eigene Figur)', ' ' + t('(eigene Figur)')).replace(' (Rochade)', ' ' + t('(Rochade)'));
+    const known = [...nameTable().keys()];
+    if (known.length)   // nur ganze Woerter
+      out = out.replace(new RegExp('(?<![\\p{L}])(' + known.join('|') + ')(?![\\p{L}])', 'gu'), n => nameTable().get(n));
     return out;
   }
 
@@ -131,6 +152,6 @@ window.I18N = (() => {
   }
 
   document.documentElement.lang = english ? 'en' : 'de';
-  return { LANGUAGES, lang, english, t, server, translatePage, choose, gameName, definition, moveText, number };
+  return { LANGUAGES, lang, english, t, server, translatePage, choose, gameName, pieceName, definition, moveText, number };
 })();
 window.t = I18N.t;

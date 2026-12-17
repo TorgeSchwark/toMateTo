@@ -29,6 +29,7 @@ class Storage:
             db.execute("UPDATE OR IGNORE games SET nickname = '', user_id = NULL WHERE nickname != '' OR user_id IS NOT NULL")
             # was sich wegen der Eindeutigkeit nicht umschreiben liess, war ein Duplikat
             db.execute("DELETE FROM games WHERE nickname != ''")
+        self.db.scrub()
 
     # ------------------------------------------------------------ Protokoll Engine-Partien
 
@@ -115,7 +116,7 @@ class Storage:
             rows = db.execute(
                 "SELECT variants.*, users.name AS owner_name FROM variants "
                 "LEFT JOIN users ON users.id = variants.owner_id "
-                "ORDER BY builtin DESC, variants.created DESC, variants.id DESC").fetchall()
+                "ORDER BY (variants.name = '10x10 Chess') DESC, builtin DESC, variants.created DESC, variants.id DESC").fetchall()
         result = []
         for row in rows:
             definition = json.loads(row["definition"])

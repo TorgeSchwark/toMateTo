@@ -4,6 +4,7 @@
 //
 //   engine_uci --net PFAD.nnue
 //   engine_uci --net-buckets "2-14:a.nnue,15-32:b.nnue"
+//   engine_uci --net-buckets "2-32@-999..-2:a.nnue,2-32@-1..1:b.nnue,2-32@2..999:c.nnue"
 //              [--tablebase-dir VERZEICHNIS]
 
 #include <memory>
@@ -124,10 +125,13 @@ int main(int argc, char** argv) {
         std::istringstream in(bucket_spec);
         std::string entry;
         while (std::getline(in, entry, ',')) {
-            int lo = 0, hi = 0, used = 0;
-            if (std::sscanf(entry.c_str(), "%d-%d:%n", &lo, &hi, &used) != 2 || used == 0)
-                die("bad --net-buckets entry (MIN-MAX:PATH): " + entry);
-            buckets.push_back(NnueBucket{lo, hi, load(entry.substr(static_cast<std::size_t>(used)))});
+            // "MIN-MAX:PFAD", wahlweise mit Materialunterschied: "MIN-MAX@VON..BIS:PFAD"
+            const auto colon = entry.find(':');
+            NnueBucket bucket{};
+            if (colon == std::string::npos || !parse_bucket_range(entry.substr(0, colon), bucket))
+                die("bad --net-buckets entry (MIN-MAX[@LO..HI]:PATH): " + entry);
+            bucket.net = load(entry.substr(colon + 1));
+            buckets.push_back(bucket);
         }
     }
     const std::string coverage = validate_bucket_coverage(buckets);

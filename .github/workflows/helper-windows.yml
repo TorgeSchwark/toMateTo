@@ -1,0 +1,63 @@
+name: ToMateTo-Helfer (Windows)
+
+# Baut ToMateTo-Helfer.exe: das Python-Programm, der Zuggenerator, die Engine und das Startnetz in einer Datei.
+# Start: Reiter "Actions" > "ToMateTo-Helfer (Windows)" > "Run workflow", oder ein Tag "helper-v1" pushen.
+# Die fertige Datei haengt am Lauf (Artifacts) und - bei einem Tag - an der Release-Seite.
+# Die Schritte sind dieselben, die lokal unter Windows funktioniert haben (siehe contributor/README.md).
+
+on:
+  workflow_dispatch:
+  push:
+    tags: ["helper-v*"]
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: C++-Compiler holen (llvm-mingw, eigenstaendig)
+        shell: pwsh
+        run: |
+          $release = Invoke-RestMethod https://api.github.com/repos/mstorsjo/llvm-mingw/releases/latest
+          $asset = $release.assets | Where-Object { $_.name -match 'ucrt-x86_64\.zip$' } | Select-Object -First 1
+          Invoke-WebRequest $asset.browser_download_url -OutFile llvm-mingw.zip
+          Expand-Archive llvm-mingw.zip -DestinationPath C:\llvm-mingw
+          $bin = (Get-ChildItem C:\llvm-mingw -Directory | Select-Object -First 1).FullName + "\bin"
+          echo $bin >> $env:GITHUB_PATH
+      - name: Rechenprogramme und Startnetz bauen
+        shell: pwsh
+        run: |
+          choco install ninja -y --no-progress
+          $env:CMAKE_GENERATOR = "Ninja"
+          $env:CC = "x86_64-w64-mingw32-clang"
+          $env:CXX = "x86_64-w64-mingw32-clang++"
+          $env:TOMATETO_RUNTIME = "$PWD\helper-payload"
+          python website/deploy_engine.py movegen
+          if ($LASTEXITCODE) { throw "Zuggenerator konnte nicht gebaut werden" }
+          python website/deploy_engine.py variants
+          if ($LASTEXITCODE) { throw "Engine konnte nicht gebaut werden" }
+          if (-not (Test-Path helper-payload\bin\vmg_cli.exe)) { throw "Zuggenerator fehlt" }
+          if (-not (Test-Path helper-payload\bin\vplay.exe)) { throw "Engine fehlt" }
+      - name: Programm packen
+        shell: pwsh
+        run: |
+          pip install pyinstaller
+          pyinstaller --noconfirm --onefile --name ToMateTo-Helfer --paths website `
+            --hidden-import config --hidden-import variants --hidden-import puzzle_build --hidden-import movegen --hidden-import variant_engine `
+            --add-data "contributor/helper_ui.html;." `
+            --add-data "website;website" `
+            --add-data "helper-payload/bin;payload/bin" `
+            --add-data "helper-payload/variant_nets;payload/variant_nets" `
+            contributor/helper.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ToMateTo-Helfer
+          path: dist/ToMateTo-Helfer.exe
+      - name: Release
+        if: startsWith(github.ref, 'refs/tags/')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: dist/ToMateTo-Helfer.exe

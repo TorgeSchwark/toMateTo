@@ -6,23 +6,38 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>ToMateTo – Schach</title>
 <style>
+/* Blind-Modus: was keine eigene Figur erreicht, liegt im Nebel */
+.sq.fog::after{content:"";position:absolute;inset:0;pointer-events:none;z-index:3;width:auto;height:auto;border:0;border-radius:0;
+  background:repeating-linear-gradient(135deg,rgba(42,27,16,.93) 0 7px,rgba(58,38,22,.93) 7px 14px)}
+.sq.fog .coord{z-index:4;color:rgba(251,238,217,.5)}
+.blind-toggle{display:block;margin-top:8px}
 :root{
-  --leaf-deep:#1c2b21;
-  --leaf:#5f8f45;
-  --leaf-pale:#e6eed6;
+  --leaf-deep:#37261a;
+  --leaf:#b58863;
+  --leaf-pale:#f0d9b5;
   --tomato:#e5383b;
   --tomato-soft:rgba(229,56,59,.45);
-  --paper:#f4f1e8;
-  --muted:#a9b8a3;
+  --paper:#fbeed9;
+  --muted:#d0b08b;
+  --gold:#e39a58;
+  --good:#4cc38a;
+  --menu-bg:#4b3727;
   --size:min(92vw, 78vh, 640px);
 }
 *{box-sizing:border-box}
 html,body{margin:0}
 body{
-  background:linear-gradient(135deg,#000 0%,var(--leaf-deep) 100%) fixed;
-  background-color:var(--leaf-deep);
+  /* Grunddesign "Anthrazit und Holz": warmes Anthrazit, oben ein schwacher Holzschimmer.
+     --page-bg/--glow-*: das Farbschema eines Profils (site.js applyTheme, nur auf der Profilseite) */
+  background:
+    radial-gradient(1200px 600px at 15% -15%, var(--glow-1,rgba(230,142,58,.28)), transparent 60%),
+    radial-gradient(900px 600px at 105% 0%, var(--glow-2,rgba(232,70,50,.12)), transparent 58%),
+    radial-gradient(1000px 700px at 50% 115%, var(--glow-3,rgba(138,72,26,.30)), transparent 60%),
+    var(--page-bg,var(--leaf-deep));
+  background-attachment:fixed;
+  background-color:var(--page-bg,var(--leaf-deep));
   color:var(--paper);
-  font-family:"Iowan Old Style","Palatino Linotype",Palatino,Georgia,serif;
+  font-family:"Segoe UI Variable Text","Segoe UI",system-ui,-apple-system,Roboto,"Helvetica Neue",Arial,sans-serif;
   min-height:100vh;
   display:flex;flex-direction:column;align-items:center;
   padding:clamp(12px,3vw,32px);
@@ -39,7 +54,7 @@ main{
   width:var(--size);height:var(--size);
   display:grid;grid-template-columns:repeat(8,1fr);grid-template-rows:repeat(8,1fr);
   border-radius:6px;overflow:hidden;
-  box-shadow:0 0 0 4px #0f1a13, 0 18px 40px rgba(0,0,0,.45);
+  box-shadow:0 0 0 4px #2a1b10, 0 18px 40px rgba(0,0,0,.45);
   user-select:none;
 }
 .sq{
@@ -50,8 +65,8 @@ main{
 }
 .sq.light{background:var(--leaf-pale)}
 .sq.dark{background:var(--leaf)}
-.sq.last::before{content:"";position:absolute;inset:0;background:rgba(245,208,66,.42)}
-.sq.selected::before{content:"";position:absolute;inset:0;background:rgba(245,208,66,.7)}
+.sq.last::before{content:"";position:absolute;inset:0;background:rgba(155,199,0,.42)}
+.sq.selected::before{content:"";position:absolute;inset:0;background:rgba(255,196,0,.62)}
 .sq.check::before{content:"";position:absolute;inset:0;
   background:radial-gradient(circle,var(--tomato) 0%,var(--tomato-soft) 55%,transparent 75%)}
 .sq.can{cursor:pointer}
@@ -82,13 +97,13 @@ main{
   background:rgba(15,26,19,.72);border-radius:6px;z-index:5;
 }
 #promo.open{display:flex}
-#promo .choices{display:flex;gap:10px;background:var(--paper);padding:14px;border-radius:10px}
+#promo .choices{display:flex;gap:10px;background:var(--menu-bg);border:1px solid var(--line);padding:14px;border-radius:10px}
 #promo button{
   width:calc(var(--size) / 8 * 1.1);height:calc(var(--size) / 8 * 1.1);
   font-size:calc(var(--size) / 8 * .85);border:0;border-radius:8px;background:var(--leaf-pale);cursor:pointer;
   font-family:"Segoe UI Symbol","Noto Sans Symbols 2","DejaVu Sans",sans-serif;color:#1a1613;
 }
-#promo button:hover,#promo button:focus-visible{background:#f5d042;outline:none}
+#promo button:hover,#promo button:focus-visible{background:#e39a58;outline:none}
 
 /* ---------- Seitenleiste ---------- */
 aside{flex:1 1 280px;max-width:380px;min-width:260px;display:flex;flex-direction:column;gap:18px}
@@ -117,8 +132,8 @@ legend{padding:0;margin-bottom:8px;color:var(--muted);font-size:.95rem}
   font:inherit;cursor:pointer;
 }
 .seg button+button{border-left:1px solid rgba(255,255,255,.18)}
-.seg button[aria-pressed="true"]{background:var(--paper);color:var(--leaf-deep);font-weight:700}
-.seg button:focus-visible,.btn:focus-visible,input[type=range]:focus-visible{outline:2px solid #f5d042;outline-offset:2px}
+.seg button[aria-pressed="true"]{background:var(--gold-fill);color:#2a1406;font-weight:700}
+.seg button:focus-visible,.btn:focus-visible,input[type=range]:focus-visible{outline:2px solid #e39a58;outline-offset:2px}
 
 input[type=range]{flex:1;accent-color:var(--tomato)}
 
@@ -137,7 +152,7 @@ input[type=range]{flex:1;accent-color:var(--tomato)}
 }
 #moves b{color:var(--paper);font-weight:400}
 .move-link{background:none;border:0;padding:0 3px;font:inherit;color:inherit;cursor:pointer;border-radius:4px}
-.move-link:hover,.move-link:focus-visible{background:rgba(245,208,66,.22);color:var(--paper)}
+.move-link:hover,.move-link:focus-visible{background:rgba(227,154,88,.22);color:var(--paper)}
 
 /* ---------- Zurueckblaettern ---------- */
 .board-column{display:flex;flex-direction:column;gap:12px;width:var(--size);max-width:100%}
@@ -145,7 +160,7 @@ input[type=range]{flex:1;accent-color:var(--tomato)}
 .review[hidden]{display:none}
 .review .btn{flex:none;padding:6px 11px;font-size:1rem}
 .review span{flex:1;text-align:center;font-size:.95rem;color:var(--muted)}
-.review.past span{color:#1a1613;background:#f5d042;border-radius:6px;padding:4px 6px;font-weight:700}
+.review.past span{color:#1a1613;background:#e39a58;border-radius:6px;padding:4px 6px;font-weight:700}
 #moves .empty{font-family:inherit}
 
 /* ---------- Schachmatt-Finale ---------- */
@@ -166,14 +181,14 @@ input[type=range]{flex:1;accent-color:var(--tomato)}
 }
 #finale h2{margin:0 0 6px;font-size:clamp(1.6rem,4.6vw,2.5rem);line-height:1.1}
 #finale p{margin:0 0 16px;color:var(--muted)}
-#finale.win h2{color:#f5d042}
+#finale.win h2{color:var(--gold)}
 #finale.lose h2{color:var(--tomato)}
 #finale .btn{flex:none;padding:10px 18px}
 @keyframes bannerIn{from{opacity:0;transform:scale(.3) rotate(-6deg)}to{opacity:1;transform:none}}
 
 /* Sieg: goldener Glanz, der über das Brett wandert */
 #finale.win .fx{
-  background:linear-gradient(115deg,transparent 30%,rgba(245,208,66,.55) 50%,transparent 70%);
+  background:linear-gradient(115deg,transparent 30%,rgba(227,154,88,.55) 50%,transparent 70%);
   background-size:250% 100%;animation:shine 1.6s ease-out .1s both;
 }
 @keyframes shine{from{background-position:120% 0}to{background-position:-120% 0}}
@@ -203,11 +218,14 @@ body.shake #board{animation:shake .6s ease-in-out}
 
 /* ---------- Konto, freie Plaetze ---------- */
 .topbar{width:100%;max-width:1280px;margin:0 auto 18px}
-.gate{background:var(--paper);color:var(--leaf-deep);border-radius:10px;padding:14px 16px}
+.gate{background:var(--panel);color:var(--paper);border:1px solid var(--line);border-radius:10px;padding:14px 16px}
 .gate p{margin:0 0 10px}
 .gate .btn{display:inline-block;text-decoration:none;text-align:center}
 .gate[hidden]{display:none}
-.wait{background:rgba(245,208,66,.14);border:1px solid #f5d042;border-radius:10px;padding:12px 14px;font:.95rem/1.45 system-ui,sans-serif}
+.gate-msg{font-weight:700;color:#fff;background:linear-gradient(180deg,#f25a57,#e5383b);border-radius:10px;padding:12px 14px;text-align:center;font-size:1.02rem}
+.gate-msg[hidden]{display:none}
+@media (max-width:760px){aside.locked #status,aside.locked fieldset,aside.locked .actions,aside.locked #slotInfo,aside.locked #moves{display:none}}
+.wait{background:rgba(227,154,88,.14);border:1px solid #e39a58;border-radius:10px;padding:12px 14px;font:.95rem/1.45 system-ui,sans-serif}
 .wait p{margin:6px 0}
 .wait .hint{color:var(--muted)}
 .wait[hidden]{display:none}
@@ -250,7 +268,8 @@ body.shake #board{animation:shake .6s ease-in-out}
     </header>
 
     <div class="gate" id="gate" hidden>
-      <p>Zum Spielen gegen die Engine brauchst du einen Namen – als Gast oder mit Konto.</p>
+      <p class="desk-only">Zum Spielen gegen die Engine brauchst du einen Namen – als Gast oder mit Konto.</p>
+      <p class="gate-msg" id="gateMsg" role="alert" hidden>Melde dich an, um gegen die Engine zu spielen.</p>
       <a class="btn primary" id="gateLink" href="/account">Als Gast spielen oder anmelden</a>
     </div>
 
@@ -264,6 +283,14 @@ body.shake #board{animation:shake .6s ease-in-out}
         <button type="button" data-c="b" aria-pressed="false">Schwarz</button>
         <button type="button" data-c="r" aria-pressed="false">Zufall</button>
       </div>
+    </fieldset>
+
+    <fieldset>
+      <legend>Stärke der Engine</legend>
+      <select id="level" aria-label="Stärke der Engine"></select>
+      <p class="hint" id="levelHint"></p>
+      <label class="blind-toggle"><input type="checkbox" id="chess960"> <span>Chess960 (gemischte Grundreihe, ohne Rochade)</span></label>
+      <div id="blindBox"></div>
     </fieldset>
 
     <div class="actions">
@@ -292,6 +319,43 @@ const IMAGE = { k:0, q:1, r:2, b:3, n:4, p:5 }; // Bildnummern aus pieces.js
 
 const $ = id => document.getElementById(id);
 const boardEl = $('board');
+let blind = false;
+Site.ready.then(() => Site.blindToggle($('blindBox'), on => { blind = on; if (typeof game !== 'undefined' && game) render(); }));
+
+/* Blind-Modus: sichtbar sind die eigenen Figuren und jedes Feld, auf das eine eigene Figur
+   ziehen oder schlagen kann (ohne Rochade und en passant). cells: Index 0 = a8. */
+function visibleFor(cells, color){
+  const seen = new Set();
+  const own = p => !!p && isWhitePiece(p) === (color === 'w');
+  const at = (r, c) => r >= 0 && r < 8 && c >= 0 && c < 8 ? r * 8 + c : -1;
+  cells.forEach((p, i) => {
+    if (!own(p)) return;
+    seen.add(i);
+    const r = Math.floor(i / 8), c = i % 8, kind = p.toLowerCase();
+    const step = (dr, dc, far) => {
+      for (let k = 1; k <= (far ? 7 : 1); k++){
+        const j = at(r + dr * k, c + dc * k);
+        if (j < 0 || own(cells[j])) break;
+        seen.add(j);
+        if (cells[j]) break;
+      }
+    };
+    const straight = [[1,0],[-1,0],[0,1],[0,-1]], diagonal = [[1,1],[1,-1],[-1,1],[-1,-1]];
+    if (kind === 'p'){
+      const dir = color === 'w' ? -1 : 1, home = color === 'w' ? 6 : 1;
+      const one = at(r + dir, c), two = at(r + 2 * dir, c);
+      if (one >= 0 && !cells[one]){ seen.add(one); if (r === home && two >= 0 && !cells[two]) seen.add(two); }
+      for (const dc of [-1, 1]){ const j = at(r + dir, c + dc); if (j >= 0 && cells[j] && !own(cells[j])) seen.add(j); }
+    } else if (kind === 'n'){
+      for (const [dr, dc] of [[1,2],[2,1],[2,-1],[1,-2],[-1,-2],[-2,-1],[-2,1],[-1,2]]) step(dr, dc, false);
+    } else {
+      const far = kind !== 'k';
+      const lines = kind === 'b' ? diagonal : kind === 'r' ? straight : straight.concat(diagonal);
+      for (const [dr, dc] of lines) step(dr, dc, far);
+    }
+  });
+  return seen;
+}
 
 // Die Partie liegt beim Server (begrenzte Plaetze, ehrliches Protokoll);
 // hier wird sie nur angezeigt.
@@ -361,7 +425,31 @@ function setStatus(text, mode){
 function showEngine(){
   const s = game.server, ready = Site.status && Site.status.engine;
   const name = s ? s.engine_name || s.engine_id : ready ? ready.name : '';
-  $('engineVersion').textContent = name ? t('Engine-Version: {name}', { name }) : '';
+  $('engineVersion').textContent = (name ? t('Engine-Version: {name}', { name }) : '') +
+    (s && s.level ? ' · ' + t('Stufe {level} (Elo {elo})', { level:I18N.server(s.level_name), elo:s.engine_elo }) : '');
+}
+
+/* ---------------- Stufen ---------------- */
+let levels = [];
+function showLevel(){
+  const chosen = levels.find(l => l.id === $('level').value);
+  $('levelHint').textContent = chosen ? t('Elo {elo}: gewertet wie ein Spieler – wer gewinnt, gewinnt Elo. „Zug zurück“ macht die Partie ungewertet.', { elo:chosen.elo }) : '';
+}
+async function loadLevels(){
+  try{ levels = (await Site.request('/api/engine-levels')).chess; }catch(e){ return; }
+  const select = $('level');
+  select.textContent = '';
+  for (const l of levels){
+    const option = new Option(t('Stufe {n} – {name} (Elo {elo})', { n:l.id.slice(1), name:I18N.server(l.name), elo:l.elo }), l.id);
+    select.appendChild(option);
+  }
+  const params = new URLSearchParams(location.search);
+  const rating = +params.get('rating') || (Site.user && !Site.user.guest ? Site.user.rating : 0);
+  let saved = ''; try{ saved = localStorage.getItem('tomateto.chesslevel') || ''; }catch(e){}
+  const nearest = rating ? levels.reduce((a, b) => Math.abs(b.elo - rating) < Math.abs(a.elo - rating) ? b : a).id : 'l5';
+  select.value = levels.some(l => l.id === saved) && !params.get('rating') ? saved : nearest;
+  select.addEventListener('change', () => { showLevel(); try{ localStorage.setItem('tomateto.chesslevel', select.value); }catch(e){} });
+  showLevel();
 }
 
 function render(){
@@ -376,6 +464,8 @@ function render(){
   const flip = color === 'b';
   const last = view ? view.last : s && s.moves.length ? s.moves[s.moves.length - 1] : null;
 
+  // Nebel nur in der laufenden Partie
+  const fog = blind && s && s.status === 'active' ? visibleFor(cells, color) : null;
   let kingIdx = -1;
   const shown = view || s;
   if (shown && shown.check) kingIdx = cells.findIndex(p => p === (shown.turn === 'w' ? 'K' : 'k'));
@@ -393,10 +483,12 @@ function render(){
       btn.type = 'button';
       btn.className = 'sq ' + ((r + c) % 2 === 0 ? 'light' : 'dark');
       btn.dataset.sq = name;
-      btn.setAttribute('aria-label', name + (piece ? ' ' + piece : ''));
+      const hidden = !!fog && !fog.has(i);
+      btn.setAttribute('aria-label', name + (hidden ? ' – ' + t('im Nebel') : piece ? ' ' + piece : ''));
+      if (hidden) btn.classList.add('fog');
 
-      if (last && (name === last.slice(0, 2) || name === last.slice(2, 4))) btn.classList.add('last');
-      if (i === kingIdx) btn.classList.add('check');
+      if (last && !hidden && (name === last.slice(0, 2) || name === last.slice(2, 4))) btn.classList.add('last');
+      if (i === kingIdx && !hidden) btn.classList.add('check');
       if (game.selected === name) btn.classList.add('selected');
 
       if (turnable && piece && legal.has(name) && (isWhitePiece(piece) === (color === 'w')))
@@ -407,7 +499,7 @@ function render(){
         if (piece) btn.classList.add('capture');
       }
 
-      if (piece){
+      if (piece && !hidden){
         const span = document.createElement('span');
         span.className = 'piece ' + (isWhitePiece(piece) ? 'w' : 'b') +
                          (!view && s && s.status === 'finished' && s.mate && i === kingIdx ? ' mated' : '');
@@ -448,8 +540,8 @@ function renderControls(){
     if (slots.next_free_in !== undefined)
       text += ' ' + t('Zieht dort niemand mehr, ist das in {time} so weit.', { time:Site.duration(slots.next_free_in) });
   }
-  else if (active()) text += ' ' + t('Eine davon ist deine; nach {minutes} Minuten ohne Zug wird dein Platz frei.',
-                                    { minutes:slots.idle_minutes });
+  if (active() && !full && matchMedia('(min-width: 761px)').matches)
+    text += ' ' + t('Eine davon ist deine; nach {minutes} Minuten ohne Zug wird dein Platz frei.', { minutes:slots.idle_minutes });
   $('slotInfo').textContent = text;
   $('slotInfo').classList.toggle('full', full && !active());
 }
@@ -469,6 +561,9 @@ function renderMoves(){
     el.append(number);
     for (const k of [i, i + 1]){
       if (moves[k] === undefined) continue;
+      // Blind: die Zuege der Engine bleiben verborgen, solange die Partie laeuft
+      const secret = blind && game.server.status === 'active' && (k % 2 === 0 ? 'w' : 'b') !== game.server.color;
+      if (secret){ el.append(Site.node('span', '?', 'move-link'), ' '); continue; }
       const move = Site.node('button', moves[k], 'move-link');
       move.type = 'button';
       move.title = t('Stellung nach diesem Zug ansehen');
@@ -515,7 +610,9 @@ async function send(path, body){
 }
 
 function showResult(){
-  setStatus(outcomeText(game.server), 'over');
+  const gained = game.server.delta;
+  setStatus(outcomeText(game.server) + (gained === null || gained === undefined || !game.server.rated ? '' :
+    ' ' + t('Elo {change}', { change:(gained >= 0 ? '+' : '') + gained })), 'over');
   render();
   const mated = game.server.status === 'finished' && !!game.server.mate;
   if (mated) finale(game.server.winner === game.server.color);
@@ -535,6 +632,11 @@ async function proceed(message){
 
 /* ---------------- Interaktion ---------------- */
 function onSquare(name){
+  if (!Site.user){   // ohne Namen kein Zug: der Hinweis steht gut sichtbar im Anmelde-Kasten
+    $('gateMsg').hidden = false;
+    $('gate').scrollIntoView({ block:'nearest' });
+    return;
+  }
   if (game.busy || !active() || review.viewing()) return;
   const s = game.server;
   if (s.turn !== s.color){ engineMove(); return; }   // nach einem Fehler erneut versuchen
@@ -570,7 +672,7 @@ function askPromotion(from, to){
     choices.appendChild(b);
   }
   box.classList.add('open');
-  choices.firstChild.focus();
+  choices.firstChild.focus({ preventScroll:true });
 }
 
 async function playerMove(uci){
@@ -594,7 +696,7 @@ async function newGame(){
   $('promo').classList.remove('open');
   game.busy = false;
   game.lastError = null;
-  if (await send('/api/engine-game', { color: game.colorChoice })){
+  if (await send('/api/engine-game', { color: game.colorChoice, level: $('level').value || 'l8', chess960: $('chess960').checked })){
     Site.refresh();
     await proceed();
   }else if (game.lastError && game.lastError.code === 'full'){
@@ -602,7 +704,7 @@ async function newGame(){
     wait.join();
   }
 }
-const wait = Waitlist({ box:$('waitBox'), request: () => ({ kind:'chess', color:game.colorChoice }), onReady: newGame });
+const wait = Waitlist({ box:$('waitBox'), request: () => ({ kind:'chess', color:game.colorChoice, level:$('level').value || 'l8' }), onReady: newGame });
 
 async function undo(){
   if (game.busy || !active() || !game.server.can_undo) return;
@@ -675,7 +777,7 @@ function confetti(){
   const cv = $('confetti'), ctx = cv.getContext('2d');
   cv.width = innerWidth; cv.height = innerHeight;
 
-  const colors = ['#e5383b', '#5f8f45', '#f5d042', '#f4f1e8', '#ff6b6b'];
+  const colors = ['#e5383b', '#5f8f45', '#e39a58', '#f4f1e8', '#ff6b6b'];
   const glyphs = ['\u265A', '\u265B', '\u265C', '\u265D', '\u265E']; // ohne Bauer: wird oft als Emoji gezeichnet
   const parts = [];
 
@@ -775,10 +877,14 @@ Site.expiryClock($('expiry'), () => active() && !game.busy ? game.server : null,
   if (!Site.user){
     $('gateLink').href = Site.loginUrl();
     $('gate').hidden = false;
-    setStatus(t('Melde dich an, um gegen die Engine zu spielen.'));
+    document.querySelector('aside').classList.add('locked');   // Handy: nur der Anmelde-Knopf, Einstellungen erst nach der Anmeldung
+    $('gateMsg').textContent = t('Melde dich an, um gegen die Engine zu spielen.');   // gleich sichtbar, rot
+    $('gateMsg').hidden = false;
+    setStatus('');
     render();
     return;
   }
+  await loadLevels();
   try{
     const { game: running } = await Site.request('/api/engine-game');
     if (running){
@@ -790,8 +896,9 @@ Site.expiryClock($('expiry'), () => active() && !game.busy ? game.server : null,
     setStatus(e.message, 'over');
     return;
   }
-  setStatus(t('Wähle deine Farbe und starte eine neue Partie.'));
+  setStatus('');
   render();
+  if (new URLSearchParams(location.search).get('auto') === '1') newGame();
 })();
 </script>
 </body>

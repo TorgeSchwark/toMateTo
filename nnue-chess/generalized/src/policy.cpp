@@ -18,8 +18,8 @@ int view_square(const VariantTables& t, vmg::Color color, int sq) {
 
 } // namespace
 
-void MoveContext::build(const VariantTables& t, const vmg::Position& p) {
-    pieces.build(t, p);
+void MoveContext::build(const VariantTables& t, const vmg::Position& p, bool pieces_ready) {
+    if (!pieces_ready) pieces.build(t, p);
     attacks.build(t, p, pieces);
     own_king = enemy_king = -1;
     for (int color = 0; color < 2; ++color)
@@ -59,7 +59,7 @@ void move_features(const VariantTables& t, const vmg::Position& p, const MoveCon
     const bool to_cheaper = at(context.attacks.cheapest, them, move.to) < mine;
     // Deckt jemand anderes das Zielfeld? Der Ziehende zaehlt nicht mit.
     int defenders = at(context.attacks.count, us, move.to);
-    if (defenders > 0 && attacks_square(t.v, p, move.from, move.to)) --defenders;
+    if (defenders > 0 && attacks_square(t.v, p, move.from, move.to, &context.pieces.zones)) --defenders;
     const bool to_defended = defenders > 0;
     const bool to_hanging = to_attacked && !to_defended;
     const bool unsafe = to_cheaper || to_hanging;
@@ -84,24 +84,27 @@ void move_features(const VariantTables& t, const vmg::Position& p, const MoveCon
     const int landing_value = type.royal ? kRoyalValue : t.value[static_cast<std::size_t>(landing)];
     bool check = false, defends_threatened = false;
     int best_target = 0, best_undefended = 0, defended_value = 0;
-    for_each_attack(t, p, landing, us, move.to, move.from, [&](int sq) {
-        if (sq == move.from) return;
-        const vmg::Cell& c = p.cells[static_cast<std::size_t>(sq)];
-        if (c.empty()) return;
-        if (c.color == them) {
-            if (t.v.types[static_cast<std::size_t>(c.type)].royal) {
-                check = true;
-                return;
+    for_each_attack(
+        t, p, landing, us, move.to, move.from,
+        [&](int sq) {
+            if (sq == move.from) return;
+            const vmg::Cell& c = p.cells[static_cast<std::size_t>(sq)];
+            if (c.empty()) return;
+            if (c.color == them) {
+                if (t.v.types[static_cast<std::size_t>(c.type)].royal) {
+                    check = true;
+                    return;
+                }
+                const int value = t.value[static_cast<std::size_t>(c.type)];
+                best_target = std::max(best_target, value);
+                if (at(context.attacks.count, them, sq) == 0) best_undefended = std::max(best_undefended, value);
+            } else if (sq != move.to && at(context.attacks.count, them, sq) > 0) {
+                defends_threatened = true;
+                if (!t.v.types[static_cast<std::size_t>(c.type)].royal)
+                    defended_value = std::max(defended_value, t.value[static_cast<std::size_t>(c.type)]);
             }
-            const int value = t.value[static_cast<std::size_t>(c.type)];
-            best_target = std::max(best_target, value);
-            if (at(context.attacks.count, them, sq) == 0) best_undefended = std::max(best_undefended, value);
-        } else if (sq != move.to && at(context.attacks.count, them, sq) > 0) {
-            defends_threatened = true;
-            if (!t.v.types[static_cast<std::size_t>(c.type)].royal)
-                defended_value = std::max(defended_value, t.value[static_cast<std::size_t>(c.type)]);
-        }
-    });
+        },
+        &context.pieces.zones);
     m[i++] = check ? 1.0f : 0.0f;                                              // 10
     m[i++] = (check && !unsafe) ? 1.0f : 0.0f;                                 // 11
     m[i++] = std::min(3.0f, best_target / 600.0f);                             // 12

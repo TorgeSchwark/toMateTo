@@ -4,7 +4,8 @@
    Legale Zuege kommen immer vom Server. */
 window.VariantBoard = function ({ board, chooser, chooserTitle, choices, info, onMove, onSelect }){
   const KIND = { NORMAL:0, DOUBLE:1, EN_PASSANT:2, CASTLE:3, EVOLVE:4 };
-  const view = { def:null, state:null, last:null, mine:null, flipped:false, selected:null };
+  const view = { def:null, state:null, last:null, mine:null, flipped:false, selected:null, hints:[], blind:false,
+                 facing:false, fog:null };
 
   const squareName = i => String.fromCharCode(97 + i % view.def.width) + (Math.floor(i / view.def.width) + 1);
   const movesFrom = i => view.state.legal.filter(m => m[0] === i);
@@ -28,7 +29,16 @@ window.VariantBoard = function ({ board, chooser, chooserTitle, choices, info, o
   };
   // Sperr- und Abwehrfelder wirken nur, solange sie leer sind
   const closedSquares = () => new Set(Object.values(view.state.zones || {}).flat().filter(i => !view.state.cells[i]));
-  const wardedSquares = () => new Set(Object.values(view.state.wards || {}).flat().filter(i => !view.state.cells[i]));
+  // Welches Team welches leere Feld abwehrt: Feld -> Bit 1 = Weiss, Bit 2 = Schwarz
+  function wardTeams(){
+    const found = new Map();
+    for (const [from, squares] of Object.entries(view.state.wards || {})){
+      const piece = view.state.cells[+from];
+      if (!piece) continue;
+      for (const i of squares) if (!view.state.cells[i]) found.set(i, (found.get(i) || 0) | (piece[1] ? 2 : 1));
+    }
+    return found;
+  }
 
   // Die Zeichen der erweiterten Regeln erklaert die Legende unter dem Brett nur
   // bei Spielen, in denen es sie gibt.
@@ -47,6 +57,11 @@ window.VariantBoard = function ({ board, chooser, chooserTitle, choices, info, o
         sample.className = kind;
         sample.textContent = sign;
         line.append(line.childNodes.length ? ' · ' : '', sample, text);
+        if (kind === 'warded'){
+          const dark = document.createElement('i');
+          dark.className = 'warded team-b';
+          line.append(' (', sample.cloneNode(), t('Weiß'), ', ', dark, t('Schwarz'), ')');
+        }
       }
     }
   }
@@ -58,6 +73,24 @@ window.VariantBoard = function ({ board, chooser, chooserTitle, choices, info, o
     const targets = own ? movesFrom(view.selected) : [];
     return { name: view.def.pieces[cell[0]].name, color: cell[1] ? 'b' : 'w', own,
              targetCount: new Set(targets.map(m => m[1])).size, targets };
+  }
+
+  /* Blind-Modus: sichtbar sind nur die Felder mit eigenen Figuren und alle Felder, auf die
+     eine eigene Figur ziehen oder schlagen kann - der Rest liegt im Nebel. Wer "eigen" ist:
+     die eigene Farbe, beim Spiel an einem Geraet die Seite am Zug. */
+  function visibleSquares(){
+    const state = view.state;
+    const me = view.mine === 'w' || view.mine === 'b' ? colorIndex(view.mine) : colorIndex(state.turn);
+    const seen = new Set();
+    state.cells.forEach((cell, i) => { if (cell && cell[1] === me) seen.add(i); });
+    // legal: Zuege der Seite am Zug; reach: was die andere Seite koennte
+    for (const m of (colorIndex(state.turn) === me ? state.legal : state.reach) || []) seen.add(m[1]);
+    for (const [from, targets] of Object.entries(state.attacks || {})){
+      const piece = state.cells[+from];
+      if (!piece || piece[1] !== me) continue;
+      for (const sq of targets){ const there = state.cells[sq]; if (there && there[1] !== me) seen.add(sq); }
+    }
+    return seen;
   }
 
   function addMark(element, kind){
@@ -80,16 +113,19 @@ window.VariantBoard = function ({ board, chooser, chooserTitle, choices, info, o
     board.textContent = '';
 
     const over = state.status !== 'ongoing';
+    // Nebel nur in einer laufenden Partie, in der man selbst zieht
+    const fog = view.blind && !over && view.mine !== null ? visibleSquares() : null;
+    view.fog = fog;
     const chosen = selection();
     const targets = chosen ? chosen.targets : [];
-    const reach = chosen && !chosen.own ? state.reach.filter(r => r[0] === view.selected).map(r => r[1]) : [];
+    const reach = [];   // nur Felder, auf die man wirklich ziehen kann
     // Rot: die Schlaglinien der gewaehlten Figur - wo sie von hier aus
     // grundsaetzlich schlagen kann. Eigene Figuren halten sie nicht auf,
     // gegnerische schon. Was wirklich geht, zeigen Punkte und Ringe.
-    const red = new Set(chosen ? state.lines[view.selected] || [] : []);
+    const red = new Set();
     const closed = over ? new Set() : closedSquares();
     const chosenZone = new Set(chosen && state.zones ? state.zones[view.selected] || [] : []);
-    const warded = over ? new Set() : wardedSquares();
+    const warded = over ? new Map() : wardTeams();
     const chosenWard = new Set(chosen && state.wards ? state.wards[view.selected] || [] : []);
 
     for (let row = 0; row < def.height; row++){
@@ -103,29 +139,37 @@ window.VariantBoard = function ({ board, chooser, chooserTitle, choices, info, o
         element.className = 'cell' + ((x + y) % 2 === 0 ? ' dark' : '');
         element.dataset.sq = i;
         let label = squareName(i);
+        const hidden = !!fog && !fog.has(i);
+        if (hidden){ element.classList.add('fog'); label += ' – ' + t('im Nebel'); }
 
         // Bei einer Auswahl keine gelbe Markierung des letzten Zugs: sie
         // wuerde das Rot verfaelschen.
-        if (last && !chosen && (i === last[0] || i === last[1])) element.classList.add('last');
-        if (state.royals_in_check.includes(i)) element.classList.add('check');
+        if (last && !chosen && !hidden && (i === last[0] || i === last[1])) element.classList.add('last');
+        if (state.royals_in_check.includes(i) && !hidden) element.classList.add('check');
         if (i === view.selected) element.classList.add('selected');
+        if (view.hints.includes(i)) element.classList.add('hint');
         if (red.has(i)) element.classList.add('attack');
 
-        if (cell){
+        if (cell && !hidden){
           const type = def.pieces[cell[0]];
           element.innerHTML = pieceSVG(type.image, cell[1] ? 'b' : 'w');
+          // Am Tisch gegenueber: die schwarzen Figuren schauen zum schwarzen Spieler
+          if (view.facing && cell[1] === 1) element.classList.add('upside');
           element.classList.add(cell[1] === colorIndex(state.turn) && !over ? 'mine' : 'theirs');
           label += ' ' + type.name + ' (' + (cell[1] ? t('Schwarz') : t('Weiß')) + ')';
         }
 
-        if (closed.has(i) || chosenZone.has(i)){
+        if (!hidden && (closed.has(i) || chosenZone.has(i))){
           addMark(element, chosenZone.has(i) ? 'closed of-chosen' : 'closed');
           label += ' – ' + (chosenZone.has(i) ? t('von der gewählten Figur gesperrt') : t('gesperrt'));
         }
 
-        if (warded.has(i) || chosenWard.has(i)){
-          addMark(element, chosenWard.has(i) ? 'warded of-chosen' : 'warded');
-          label += ' – ' + (chosenWard.has(i) ? t('von der gewählten Figur abgewehrt') : t('abgewehrt'));
+        if (!hidden && (warded.has(i) || chosenWard.has(i))){
+          const teams = (warded.get(i) || 0) | (chosenWard.has(i) ? (chosen.color === 'b' ? 2 : 1) : 0);
+          addMark(element, 'warded' + (teams === 3 ? ' team-both' : teams === 2 ? ' team-b' : '') +
+                  (chosenWard.has(i) ? ' of-chosen' : ''));
+          label += ' – ' + (chosenWard.has(i) ? t('von der gewählten Figur abgewehrt') : t('abgewehrt')) +
+            ' (' + (teams === 3 ? t('Weiß') + ' + ' + t('Schwarz') : teams === 2 ? t('Schwarz') : t('Weiß')) + ')';
         }
 
         const here = targets.filter(m => m[1] === i);
@@ -136,8 +180,8 @@ window.VariantBoard = function ({ board, chooser, chooserTitle, choices, info, o
           const castles = here.some(m => m[3] === KIND.CASTLE);
           const capture = (!!cell && !evolves && !castles) || here.some(m => m[3] === KIND.EN_PASSANT);
           const own = here.some(takesOwn);
-          if (!evolves) addMark(element, capture ? (own ? 'ring own' : 'ring') : special ? 'special' : 'dot');
-          if (capture && special) addMark(element, 'special');
+          if (capture) element.classList.add('attack');   // Schlagfeld: rot unterlegt, wie im Zugbild
+          if (!evolves) addMark(element, 'dot');
           if (here.some(isTransform)) addMark(element, 'morph');
           label += ' – ' + (evolves ? t('antippen zum Entwickeln') : t('möglicher Zug')) + (own ? ' ' + t('(schlägt eine eigene Figur)') : '') +
             (here.some(isTransform) ? ' ' + t('(mit Verwandlung)') : '');
@@ -173,7 +217,9 @@ window.VariantBoard = function ({ board, chooser, chooserTitle, choices, info, o
         return;
       }
     }
-    view.selected = view.state.cells[i] && view.selected !== i ? i : null;
+    // im Nebel laesst sich nichts anklicken
+    const unseen = view.fog && !view.fog.has(i);
+    view.selected = view.state.cells[i] && view.selected !== i && !unseen ? i : null;
     render();
   }
 
@@ -221,7 +267,7 @@ window.VariantBoard = function ({ board, chooser, chooserTitle, choices, info, o
     cancel.addEventListener('click', () => { chooser.hidden = true; });
     choices.appendChild(cancel);
     chooser.hidden = false;
-    choices.firstChild.focus();
+    choices.firstChild.focus({ preventScroll:true });
   }
 
   document.addEventListener('keydown', e => {
@@ -252,6 +298,12 @@ window.VariantBoard = function ({ board, chooser, chooserTitle, choices, info, o
     render,
     selection,
     setFlipped(value){ view.flipped = value; render(); },
+    // Felder, die ein Tipp hervorhebt
+    setHints(squares){ view.hints = squares || []; if (view.state) render(); },
+    // Blind: man sieht nur die eigenen Figuren und die Felder, die sie erreichen (siehe visibleSquares)
+    setBlind(on){ view.blind = !!on; if (view.state) render(); },
+    // Am Tisch gegenueber spielen: schwarze Figuren auf dem Kopf (zum schwarzen Spieler gedreht)
+    setFacing(on){ view.facing = !!on; if (view.state) render(); },
     flip(){ view.flipped = !view.flipped; render(); },
     // Text fuer die Zugliste, vor dem Ausfuehren des Zugs aufrufen
     describe(move){

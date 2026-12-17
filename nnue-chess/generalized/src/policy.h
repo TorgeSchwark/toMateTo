@@ -47,7 +47,8 @@ struct MoveContext {
     AttackMap attacks;
     int own_king = -1, enemy_king = -1; // ein Koenigsfeld je Seite (fuer Abstaende)
     float enemy_share = 0;              // wie viele gegnerische Figuren noch da sind
-    void build(const VariantTables& t, const vmg::Position& p);
+    // pieces_ready: `pieces` gehoert schon zu dieser Stellung
+    void build(const VariantTables& t, const vmg::Position& p, bool pieces_ready = false);
 };
 
 void move_features(const VariantTables& t, const vmg::Position& p, const MoveContext& context, const vmg::Move& move,

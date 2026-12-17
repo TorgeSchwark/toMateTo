@@ -290,6 +290,24 @@ public:
     const VariantTables& tables() const { return t_; }
     bool residual() const { return model_.residual; }
 
+    // Zum Nachfuehren (search.h, NetEvaluator): die Zeilen einer Figur zu einem
+    // Akkumulator addieren (sign +1) oder abziehen (-1), und der Rest des Netzes
+    void add_piece(float* acc, const PieceFeature& f, float sign) const {
+        const float* rows[3];
+        int n = 0;
+        rows[n++] = &piece_rows_[piece_index(f.type, f.square, f.moved) * kRowStride];
+        if (f.enemy_king >= 0) rows[n++] = &rel_rows_[rel_index(f.type, f.enemy_king, kEnemyKing) * kRowStride];
+        if (f.own_king >= 0) rows[n++] = &rel_rows_[rel_index(f.type, f.own_king, kOwnKing) * kRowStride];
+        for (int at = 0; at < kRowStride; at += kLanes) {
+            Float8 sum = load8(acc + at);
+            for (int r = 0; r < n; ++r) sum += sign * load8(rows[r] + at);
+            store8(acc + at, sum);
+        }
+    }
+    float evaluate_accumulators(const float* us, const float* them, const float* globals, float prior) const {
+        return head(us, them, globals, prior);
+    }
+
 private:
     std::size_t piece_index(int type, int square, int moved) const {
         return static_cast<std::size_t>((type * t_.squares + square) * 2 + moved);

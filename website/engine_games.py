@@ -19,9 +19,10 @@ import threading
 import time
 
 from db import Database
-from engine_pool import EnginePool
+from engine_levels import CHESS_STYLE, LADDER, NAMES, START, normal, pick_line
+from engine_pool import EnginePool, EngineError
 from errors import ApiError
-from movegen import START_FEN, Movegen
+from movegen import START_FEN, Movegen, random_960_fen
 from rules import opposite, position_key, standard_outcome
 from storage import Storage
 from waitlist import FULL
@@ -61,6 +62,9 @@ class EngineGames:
         self._thinking: set = set()  # Konten, fuer die gerade gerechnet wird
         self._thinking_lock = threading.Lock()
         self.waitlist = None  # waitlist.Waitlist, vom Server gesetzt
+        self.ratings = None   # engine_levels.EngineRatings, vom Server gesetzt
+        self.analyst = None   # chess_analyst.ChessAnalyst: fuer die Zufallsauswahl der unteren Stufen
+        self._chance = random.Random()
 
     # ------------------------------------------------------------ Plaetze
 
@@ -69,6 +73,14 @@ class EngineGames:
         changed = db.execute("UPDATE engine_games SET status = ?, winner = ?, reason = ?, updated = ? "
                              "WHERE id = ? AND status = 'active'",
                              (status, winner, reason, int(time.time()), row["id"])).rowcount
+        if changed and status == "finished" and row["rated"] and self.ratings is not None:
+            level = json.loads(row["variant"]).get("level", "stark") if row["variant"] else row["level"]
+            score = 0.5 if not winner else 1.0 if winner == row["human_color"] else 0.0
+            human_moves = (len(json.loads(row["moves"])) + (1 if row["human_color"] == "w" else 0)) // 2
+            delta = self.ratings.settle(db, row["user_id"], "variant" if row["variant"] else "chess", level, score,
+                                        human_moves)
+            if delta is not None:
+                db.execute("UPDATE engine_games SET delta = ? WHERE id = ?", (delta, row["id"]))
         if not changed or (status != "finished" and row["ply"] < 2):
             return  # ohne eigenen Zug abgebrochen: nichts zu protokollieren
         name = db.execute("SELECT name FROM users WHERE id = ?", (row["user_id"],)).fetchone()["name"]
@@ -132,7 +144,7 @@ class EngineGames:
         if not row["variant"]:
             return {"url": "/chess", "name": "Standardschach"}
         game = json.loads(row["variant"])
-        return {"url": f"/computer?game={game['variant_id']}", "name": game["name"]}
+        return {"url": f"/play?id={game['variant_id']}", "name": game["name"]}
 
     def _seconds_left(self, updated: int) -> int:
         """So lange noch ohne Zug, dann verfaellt die Partie."""
@@ -169,7 +181,19 @@ class EngineGames:
                 "legal": state["legal_uci"] if active else [], "moves": moves, "ply": row["ply"],
                 "can_undo": active and human_moves > 0, "mate": state["status"] == "checkmate",
                 "expires_in": self._seconds_left(row["updated"]) if active else None,
-                "engine_id": row["engine_id"], "engine_name": row["engine_name"]}
+                "engine_id": row["engine_id"], "engine_name": row["engine_name"],
+                **self._level_info(row)}
+
+    def _level_info(self, row) -> dict:
+        level = normal(row["level"]) if row["level"] else ""
+        if not level:
+            return {"level": "", "level_name": "", "engine_elo": None, "rated": False, "delta": row["delta"]}
+        elo = None
+        if self.ratings is not None:
+            with self.db.connect() as db:
+                elo = round(self.ratings.rating(db, "chess", level))
+        return {"level": level, "level_name": NAMES[level], "engine_elo": elo, "rated": bool(row["rated"]),
+                "delta": row["delta"]}
 
     def position_at(self, user: dict, game_id: int, ply: int) -> dict:
         """Nur zum Ansehen: die Stellung nach `ply` Halbzuegen."""
@@ -189,9 +213,12 @@ class EngineGames:
                              "AND variant = '' ORDER BY id DESC LIMIT 1", (user["id"],)).fetchone()
         return self._view(user, row["id"]) if row else None
 
-    def create(self, user: dict, color: object) -> dict:
+    def create(self, user: dict, color: object, level: object = "l8", chess960: bool = False) -> dict:
         if color not in ("w", "b", "r"):
             raise ApiError(400, "Ungültige Farbe.")
+        level = normal(level) if isinstance(level, str) else ""
+        if level not in START:
+            raise ApiError(400, "Ungültige Spielstufe.")
         if color == "r":
             color = random.SystemRandom().choice("wb")
         engine = self.pool.ready_info()
@@ -207,9 +234,10 @@ class EngineGames:
             running = db.execute("SELECT COUNT(*) FROM engine_games WHERE status = 'active'").fetchone()[0]
             self.check_free(db, user, running)
             game_id = db.execute(
-                "INSERT INTO engine_games (user_id, human_color, fens, engine_id, engine_name, created, updated) "
-                "VALUES (?, ?, ?, ?, ?, ?, ?)",
-                (user["id"], color, json.dumps([START_FEN]), engine["id"], engine["name"], now, now)).lastrowid
+                "INSERT INTO engine_games (user_id, human_color, fens, engine_id, engine_name, created, updated, level) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                (user["id"], color, json.dumps([random_960_fen() if chess960 is True else START_FEN]), engine["id"], engine["name"], now, now,
+                 level)).lastrowid
             if self.waitlist:
                 self.waitlist.consume(db, user["id"])
         return self._view(user, game_id)
@@ -261,8 +289,7 @@ class EngineGames:
                 db.execute("UPDATE engine_games SET updated = ? WHERE id = ? AND status = 'active'",
                            (int(time.time()), game_id))
             # Die Partie bleibt bei ihrer Engine-Version, auch nach einem Umschalten.
-            result = self.pool.best_move(fen, int(seconds * 1000), row["engine_id"] or None,
-                                         key=ponder_key(game_id))
+            result = self._choose(row, fen, seconds, game_id)
             self._apply(user, row, result["move"], result["state"],
                         (result["engine_id"], result["engine_name"]))
         finally:
@@ -271,6 +298,24 @@ class EngineGames:
         view = self._view(user, game_id)
         view["depth"] = result["depth"]
         return view
+
+    def _choose(self, row, fen: str, seconds: float, game_id: int) -> dict:
+        """Der Zug der Engine in der Stufe dieser Partie. Die obere Stufen rechnen nur kuerzer;
+        die unteren waehlen mit Zufall unter den besten Zuegen."""
+        level = normal(row["level"]) if row["level"] in START or row["level"] in ("anfaenger", "mittel", "stark") else "l8"
+        share, lines, margin, warmth = CHESS_STYLE[level]
+        milliseconds = max(10, int(seconds * 1000 * share))
+        if lines and self.analyst is not None:
+            try:
+                found = self.analyst.analyse(fen, milliseconds, lines)["lines"]
+                if found:
+                    move = pick_line(found, margin, warmth, self._chance)["moves"][0]
+                    return {"move": move, "state": self.movegen.position(fen, move), "depth": found[0]["depth"],
+                            "engine_id": row["engine_id"], "engine_name": row["engine_name"]}
+            except (EngineError, ApiError):
+                pass   # ohne Analyse: kurz rechnen, wie die oberen Stufen
+        return self.pool.best_move(fen, milliseconds, row["engine_id"] or None,
+                                   key=ponder_key(game_id) if share >= 1.0 else None)
 
     def undo(self, user: dict, game_id: int) -> dict:
         row = self._active(user, game_id)
@@ -288,7 +333,7 @@ class EngineGames:
             current = self._load(db, user, game_id)
             if current["status"] != "active" or current["moves"] != row["moves"]:
                 raise ApiError(409, "Das Brett hat sich inzwischen geändert.")
-            db.execute("UPDATE engine_games SET moves = ?, fens = ?, ply = ?, updated = ? WHERE id = ?",
+            db.execute("UPDATE engine_games SET moves = ?, fens = ?, ply = ?, updated = ?, rated = 0 WHERE id = ?",
                        (json.dumps(moves), json.dumps(fens), len(moves), int(time.time()), game_id))
         return self._view(user, game_id)
 

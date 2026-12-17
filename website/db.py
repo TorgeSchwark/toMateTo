@@ -8,6 +8,8 @@ from __future__ import annotations
 
 import contextlib
 import sqlite3
+import threading
+import weakref
 from pathlib import Path
 
 SCHEMA = """
@@ -67,6 +69,11 @@ CREATE TABLE IF NOT EXISTS invites (
     match_id   INTEGER,
     created    INTEGER NOT NULL
 );
+-- Jede Seite fragt alle paar Sekunden nach offenen Anfragen: ohne Index wuerde
+-- jedes Mal die ganze Tabelle durchsucht (alte Anfragen bleiben stehen)
+CREATE INDEX IF NOT EXISTS invites_to ON invites (to_id, status);
+CREATE INDEX IF NOT EXISTS invites_from ON invites (from_id, status);
+CREATE INDEX IF NOT EXISTS invites_match ON invites (match_id);
 
 -- Partien zwischen zwei Konten
 CREATE TABLE IF NOT EXISTS matches (
@@ -92,6 +99,9 @@ CREATE TABLE IF NOT EXISTS matches (
     created      INTEGER NOT NULL,
     last_move    INTEGER NOT NULL
 );
+CREATE INDEX IF NOT EXISTS matches_white ON matches (white_id, status);
+CREATE INDEX IF NOT EXISTS matches_black ON matches (black_id, status);
+CREATE INDEX IF NOT EXISTS matches_active ON matches (last_move) WHERE status = 'active';
 
 -- laufende und beendete Partien gegen die Engine (Platzbegrenzung)
 CREATE TABLE IF NOT EXISTS engine_games (
@@ -108,6 +118,136 @@ CREATE TABLE IF NOT EXISTS engine_games (
     reason      TEXT NOT NULL DEFAULT '',
     created     INTEGER NOT NULL,
     updated     INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS engine_games_active ON engine_games (updated) WHERE status = 'active';
+CREATE INDEX IF NOT EXISTS engine_games_user ON engine_games (user_id, status);
+
+-- Elo der Computerstufen, getrennt fuer Schach und eigene Spiele
+CREATE TABLE IF NOT EXISTS engine_ratings (
+    kind   TEXT NOT NULL,
+    level  TEXT NOT NULL,
+    rating REAL NOT NULL,
+    games  INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (kind, level)
+);
+
+-- Raetsel (Matt in 1 bis 3). Die Datei puzzles/*.json wird beim Start eingelesen
+CREATE TABLE IF NOT EXISTS puzzles (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    uid         TEXT NOT NULL UNIQUE,
+    game        TEXT NOT NULL,
+    definition  TEXT NOT NULL,
+    start       TEXT NOT NULL,          -- Zuege von der Grundstellung bis zum Raetsel
+    solution    TEXT NOT NULL,          -- Loeser, Verteidiger, Loeser ...
+    mate_in     INTEGER NOT NULL,
+    rating      REAL NOT NULL,
+    attempts    INTEGER NOT NULL DEFAULT 0,
+    solved      INTEGER NOT NULL DEFAULT 0
+);
+CREATE TABLE IF NOT EXISTS puzzle_players (
+    user_id INTEGER PRIMARY KEY,
+    rating  REAL NOT NULL DEFAULT 1000,
+    solved  INTEGER NOT NULL DEFAULT 0,
+    failed  INTEGER NOT NULL DEFAULT 0
+);
+-- dieselbe Wertung je Spiel: wer in 10x10 stark ist, ist es nicht automatisch in 6x6
+CREATE TABLE IF NOT EXISTS puzzle_ratings (
+    user_id INTEGER NOT NULL,
+    game    TEXT NOT NULL,
+    rating  REAL NOT NULL DEFAULT 1000,
+    solved  INTEGER NOT NULL DEFAULT 0,
+    failed  INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (user_id, game)
+);
+-- Raetsel-Rush: ein Lauf = so viele Raetsel wie moeglich (3/5 Minuten oder Ueberleben)
+CREATE TABLE IF NOT EXISTS puzzle_rush (
+    id        INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id   INTEGER NOT NULL,
+    game      TEXT NOT NULL,
+    mode      TEXT NOT NULL,                 -- rush3 | rush5 | survival
+    status    TEXT NOT NULL DEFAULT 'open',  -- open | done
+    reason    TEXT NOT NULL DEFAULT '',      -- time | strikes | left | idle | empty
+    score     INTEGER NOT NULL DEFAULT 0,
+    strikes   INTEGER NOT NULL DEFAULT 0,
+    puzzle_id INTEGER,
+    step      INTEGER NOT NULL DEFAULT 0,
+    line      INTEGER NOT NULL DEFAULT 0,
+    seen      TEXT NOT NULL DEFAULT '[]',
+    started   INTEGER NOT NULL,
+    ends      INTEGER NOT NULL DEFAULT 0,    -- 0 = keine Zeitgrenze
+    touched   INTEGER NOT NULL DEFAULT 0,
+    finished  INTEGER,
+    day       TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS puzzle_rush_user ON puzzle_rush (user_id, game, mode);
+-- Mithelfen: Schluessel der Hilfsprogramme, Kopplungs-Codes, Protokoll der Einsendungen
+CREATE TABLE IF NOT EXISTS contrib_keys (
+    id             INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id        INTEGER NOT NULL,
+    token_hash     TEXT NOT NULL UNIQUE,
+    name           TEXT NOT NULL,
+    created        INTEGER NOT NULL,
+    last_seen      INTEGER NOT NULL DEFAULT 0,
+    verified_until INTEGER NOT NULL DEFAULT 0,
+    revoked        INTEGER NOT NULL DEFAULT 0
+);
+CREATE TABLE IF NOT EXISTS contrib_pairs (
+    code        TEXT PRIMARY KEY,
+    secret_hash TEXT NOT NULL,
+    name        TEXT NOT NULL,
+    expires     INTEGER NOT NULL,
+    user_id     INTEGER,
+    token       TEXT
+);
+CREATE TABLE IF NOT EXISTS contrib_items (
+    id       INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id  INTEGER NOT NULL,
+    key_id   INTEGER,
+    kind     TEXT NOT NULL,
+    game     TEXT NOT NULL,
+    accepted INTEGER NOT NULL DEFAULT 0,
+    rejected INTEGER NOT NULL DEFAULT 0,
+    created  INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS puzzle_runs (
+    user_id   INTEGER NOT NULL,
+    puzzle_id INTEGER NOT NULL,
+    status    TEXT NOT NULL DEFAULT 'open',   -- open | solved | failed
+    step      INTEGER NOT NULL DEFAULT 0,
+    hints     INTEGER NOT NULL DEFAULT 0,
+    started   INTEGER NOT NULL,
+    delta     INTEGER,
+    PRIMARY KEY (user_id, puzzle_id)
+);
+
+-- Freunde: a_id hat angefragt, b_id muss zusagen
+CREATE TABLE IF NOT EXISTS friendships (
+    a_id    INTEGER NOT NULL,
+    b_id    INTEGER NOT NULL,
+    status  TEXT NOT NULL DEFAULT 'pending',   -- pending | accepted
+    created INTEGER NOT NULL,
+    PRIMARY KEY (a_id, b_id)
+);
+CREATE INDEX IF NOT EXISTS friendships_b ON friendships (b_id, status);
+
+-- Nachrichten zwischen Freunden und Gegnern einer Partie
+CREATE TABLE IF NOT EXISTS messages (
+    id      INTEGER PRIMARY KEY AUTOINCREMENT,
+    from_id INTEGER NOT NULL,
+    to_id   INTEGER NOT NULL,
+    body    TEXT NOT NULL,
+    created INTEGER NOT NULL,
+    seen    INTEGER NOT NULL DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS messages_to ON messages (to_id, seen);
+CREATE INDEX IF NOT EXISTS messages_pair ON messages (from_id, to_id);
+
+-- Profil: Text, Farbschema und (optional) ein kleines Bild in einer Datei
+CREATE TABLE IF NOT EXISTS profiles (
+    user_id INTEGER PRIMARY KEY,
+    bio     TEXT NOT NULL DEFAULT '',
+    theme   TEXT NOT NULL DEFAULT '',
+    avatar  INTEGER NOT NULL DEFAULT 0       -- Version des Bildes, 0 = keins
 );
 
 CREATE TABLE IF NOT EXISTS settings (
@@ -187,6 +327,19 @@ ADDED_COLUMNS = [
     ("variants", "owner_id", "INTEGER"),
     # Spiele der Grundausstattung: statt eines Namens steht "Original" da
     ("variants", "original", "INTEGER NOT NULL DEFAULT 0"),
+    # Raetsel: statt des gespeicherten letzten Zugs wurde ein anderes Matt gespielt (JSON-Zug)
+    ("puzzle_runs", "alt", "TEXT"),
+    # Raetsel: mate (Matt in n) oder material (Taktik, die Material gewinnt)
+    ("puzzles", "kind", "TEXT NOT NULL DEFAULT 'mate'"),
+    # weitere gleichwertige Loesungen (Liste von Zugfolgen, hoechstens 2 neben der Hauptloesung)
+    ("puzzles", "alts", "TEXT NOT NULL DEFAULT '[]'"),
+    # von einem Freiwilligen eingeschickt (Benutzer-Nr.) und ob die Regeln die Eindeutigkeit voll belegen
+    ("puzzles", "contributor", "INTEGER"),
+    ("puzzles", "checked", "INTEGER NOT NULL DEFAULT 0"),
+    # Material-Raetsel: Motive (JSON-Liste: fork, skewer, pin ...); retired = nicht mehr
+    # in den Raetsel-Dateien (z. B. ersetzte alte Material-Raetsel) - wird nicht mehr gestellt
+    ("puzzles", "themes", "TEXT NOT NULL DEFAULT '[]'"),
+    ("puzzles", "retired", "INTEGER NOT NULL DEFAULT 0"),
     ("games", "user_id", "INTEGER"),
     # Partien gegen den Computer in eigenen Spielen; leer = Schachpartie
     ("engine_games", "variant", "TEXT NOT NULL DEFAULT ''"),
@@ -200,6 +353,23 @@ ADDED_COLUMNS = [
     ("users", "many_games", "INTEGER NOT NULL DEFAULT 0"),
     # Gaeste: nur ein Name, kein Passwort; sie werden nach einem Tag ohne Besuch geloescht
     ("users", "guest", "INTEGER NOT NULL DEFAULT 0"),
+    # Partien gegen die Engine: Stufe (Schach), Wertung in Elo, ob sie zaehlt (Zug zurueck = nein)
+    ("engine_games", "level", "TEXT NOT NULL DEFAULT ''"),
+    ("engine_games", "rated", "INTEGER NOT NULL DEFAULT 1"),
+    ("engine_games", "delta", "INTEGER"),
+    # Fernschach: keine Zeitgrenze, der Gegner muss nicht online sein
+    ("invites", "slow", "INTEGER NOT NULL DEFAULT 0"),
+    ("matches", "slow", "INTEGER NOT NULL DEFAULT 0"),
+    ("matches", "variant_id", "INTEGER"),
+    ("invites", "friendly", "INTEGER NOT NULL DEFAULT 0"),   # Freundschaftsspiel: ohne Wertung
+    ("matches", "friendly", "INTEGER NOT NULL DEFAULT 0"),
+    # 960: gemischte Grundaufstellung (die Partie hat dann ihre eigene Regel-Kopie);
+    # blind: beide sehen nur die eigenen Figuren und die Felder, die sie erreichen
+    ("invites", "chess960", "INTEGER NOT NULL DEFAULT 0"),
+    ("invites", "blind", "INTEGER NOT NULL DEFAULT 0"),
+    ("matches", "chess960", "INTEGER NOT NULL DEFAULT 0"),
+    ("matches", "blind", "INTEGER NOT NULL DEFAULT 0"),
+    ("puzzle_runs", "game_delta", "INTEGER"),          # Aenderung der Raetsel-Elo dieses Spiels
 ]
 
 # Spalten der Tabelle users nach der Umstellung (ohne Adress-Fingerabdruck)
@@ -227,18 +397,66 @@ CREATE TABLE users_new (
 )"""
 
 
+# So viele Verbindungen bleiben offen. Eine neue Verbindung liest zuerst das ganze
+# Schema ein - mit einer je Abfrage ging der groesste Teil der Rechenzeit dafuer
+# drauf (Status-Anfrage: etwa acht Verbindungen).
+KEEP_OPEN = 8
+
+
+class _Connection(sqlite3.Connection):
+    """Merkt sich ihre Abfragen: Vor der Wiederverwendung wird jede geschlossen,
+    damit keine einen alten Stand festhaelt."""
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.cursors = weakref.WeakSet()
+        self.reusable = True
+
+    def _track(self, cursor):
+        self.cursors.add(cursor)
+        return cursor
+
+    def execute(self, sql, *args):
+        if "=" in sql and sql.lstrip()[:6].upper() == "PRAGMA":
+            self.reusable = False  # eine Einstellung gilt nur fuer diese Verbindung
+        return self._track(super().execute(sql, *args))
+
+    def executemany(self, sql, *args):
+        return self._track(super().executemany(sql, *args))
+
+    def executescript(self, script):
+        self.reusable = False
+        return self._track(super().executescript(script))
+
+
 class Database:
     def __init__(self, path: Path):
         self.path = Path(path)
         self.path.parent.mkdir(parents=True, exist_ok=True)
+        self._idle: list = []
+        self._idle_lock = threading.Lock()
         with self.connect() as db:
             db.execute("PRAGMA journal_mode=WAL")
             db.executescript(SCHEMA)
+            added = set()
             for table, column, kind in ADDED_COLUMNS:
                 existing = [row["name"] for row in db.execute(f"PRAGMA table_info({table})")]
                 if column not in existing:
                     db.execute(f"ALTER TABLE {table} ADD COLUMN {column} {kind}")
+                    added.add((table, column))
+            if ("puzzle_runs", "game_delta") in added:
+                self._split_puzzle_ratings(db)
         self._forget_addresses()
+
+    @staticmethod
+    def _split_puzzle_ratings(db) -> None:
+        """Einmalig beim Umstellen: die Raetsel-Elo je Spiel aus den bisherigen gewerteten
+        Laeufen nachrechnen (Start 1000 plus die Aenderungen in diesem Spiel)."""
+        db.execute("UPDATE puzzle_runs SET game_delta = delta WHERE delta IS NOT NULL")
+        db.execute("INSERT OR IGNORE INTO puzzle_ratings (user_id, game, rating, solved, failed) "
+                   "SELECT r.user_id, p.game, 1000 + SUM(r.delta), SUM(r.status = 'solved'), SUM(r.status = 'failed') "
+                   "FROM puzzle_runs r JOIN puzzles p ON p.id = r.puzzle_id "
+                   "WHERE r.status != 'open' AND r.delta IS NOT NULL GROUP BY r.user_id, p.game")
 
     def _forget_addresses(self) -> None:
         """Aeltere Datenbanken haben noch die Spalte email_hash (ein Fingerabdruck
@@ -275,24 +493,47 @@ class Database:
                 pass
 
     def _open(self) -> sqlite3.Connection:
-        db = sqlite3.connect(str(self.path), timeout=15.0, isolation_level=None)
+        db = sqlite3.connect(str(self.path), timeout=15.0, isolation_level=None, factory=_Connection,
+                             check_same_thread=False)  # immer nur ein Thread zur selben Zeit
         db.row_factory = sqlite3.Row
         return db
+
+    def _take(self) -> sqlite3.Connection:
+        with self._idle_lock:
+            if self._idle:
+                return self._idle.pop()
+        return self._open()
+
+    def _give_back(self, db) -> None:
+        """Aufraeumen und fuer die naechste Anfrage aufheben."""
+        try:
+            for cursor in list(db.cursors):
+                cursor.close()
+            if db.in_transaction:
+                db.execute("ROLLBACK")
+        except sqlite3.Error:
+            db.reusable = False
+        if db.reusable:
+            with self._idle_lock:
+                if len(self._idle) < KEEP_OPEN:
+                    self._idle.append(db)
+                    return
+        db.close()
 
     @contextlib.contextmanager
     def connect(self):
         """Fuer Abfragen und einzelne Schreibbefehle (jeder sofort gespeichert)."""
-        db = self._open()
+        db = self._take()
         try:
             yield db
         finally:
-            db.close()
+            self._give_back(db)
 
     @contextlib.contextmanager
     def transaction(self):
         """Alles oder nichts, und immer nur ein Schreiber: damit lassen sich
         Grenzen ("hoechstens 3") und Wertungen ohne Wettlauf pruefen."""
-        db = self._open()
+        db = self._take()
         try:
             db.execute("BEGIN IMMEDIATE")
             try:
@@ -302,4 +543,10 @@ class Database:
                 raise
             db.execute("COMMIT")
         finally:
-            db.close()
+            self._give_back(db)
+
+    def scrub(self) -> None:
+        """Nach dem Loeschen persoenlicher Daten: Das Write-Ahead-Log leeren. Offen
+        gehaltene Verbindungen liessen die alten Seiten darin sonst stehen."""
+        with self.connect() as db:
+            db.execute("PRAGMA wal_checkpoint(TRUNCATE)")

@@ -19,7 +19,7 @@ import variants
 from chess_analyst import ChessAnalyst
 from db import Database
 from duels import Duels, slim
-from engine_pool import EnginePool
+from engine_pool import EngineError, EnginePool
 from errors import ApiError
 from matches import Matches
 from movegen import Movegen
@@ -30,6 +30,8 @@ LINES = 3
 CACHE = 300          # so viele Ergebnisse bleiben im Speicher
 LISTED = 30
 VARIANT_MATE = 100000 - 1000  # darueber: Matt (search.h, kMate)
+EXPLORE_SECONDS = 1.5          # Ausprobieren in Raetseln: kurz, es soll sich fluessig anfuehlen
+START_FEN = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1"
 
 
 def analysis_seconds() -> float:
@@ -262,6 +264,75 @@ class Analysis:
                 with self._lock:
                     self._running.discard(user["id"])
         return {"ply": ply, "over": "", **result, "played": self._played(record, ply, result["lines"])}
+
+    # ------------------------------------------------------------ Ausprobieren in Raetseln
+
+    def explore(self, user: dict, spot: dict) -> dict:
+        """`spot` von Puzzles.explore: Bewertung und beste Fortsetzung der Stellung, dazu die Bewertung der
+        Ausgangsstellung (was mit dem richtigen Zug drin war). Ohne Engine bleibt beides leer."""
+        definition, state = spot["definition"], spot["state"]
+        result = {"state": state, "last": spot["history"][-1] if spot["history"] else None, "score": None,
+                  "reply": None, "best": None}
+        with self._lock:
+            if user["id"] in self._running:
+                raise ApiError(429, "Deine letzte Analyse rechnet noch.")
+            self._running.add(user["id"])
+        try:
+            best = self._judge(definition, spot["base"], spot["base_state"])
+            if best:
+                result["best"] = best["score"]
+            if state["status"] == "ongoing":
+                found = self._judge(definition, spot["history"], state)
+                if found:
+                    result["score"] = found["score"]
+                    result["reply"] = {"move": found["move"]}
+        finally:
+            with self._lock:
+                self._running.discard(user["id"])
+        return result
+
+    def _judge(self, definition: dict, history: list, state: dict) -> dict | None:
+        """{"score": aus Sicht von Weiss, "move": bester Zug} oder None (Partie zu Ende, keine Engine)."""
+        if state["status"] != "ongoing":
+            return None
+        protocol = variants.to_protocol(definition)
+        movetime = int(min(analysis_seconds(), EXPLORE_SECONDS) * 1000)
+        key = ("explore", rules_key(protocol), json.dumps(history), movetime)
+        found = self._cached(key)
+        if found is not None:
+            return found
+        standard = protocol == variants.to_protocol(self.chess_definition)
+        try:
+            with self.pool.search_slot():
+                found = (self._judge_chess(history, state, movetime) if standard else None) or \
+                    self._judge_variant(protocol, history, state, movetime)
+        except EngineError:
+            return None
+        if found:
+            self._remember(key, found)
+        return found
+
+    def _judge_chess(self, history: list, state: dict, movetime: int) -> dict | None:
+        """Schach rechnet die starke Schach-Engine (braucht die Stellung als FEN, also nachgespielt)."""
+        if self.analyst.default_version() is None:
+            return None
+        position = self.movegen.position(START_FEN)
+        for move in history:
+            index = next((i for i, legal in enumerate(position["legal"]) if legal[:4] == move), None)
+            if index is None:
+                return None
+            position = self.movegen.position(position["fen"], position["legal_uci"][index])
+        lines = self.analyst.analyse(position["fen"], movetime, 1)["lines"]
+        if not lines or not lines[0]["moves"] or lines[0]["moves"][0] not in position["legal_uci"]:
+            return None
+        move = position["legal"][position["legal_uci"].index(lines[0]["moves"][0])][:4]
+        return {"score": white_score(lines[0]["score"], lines[0]["mate"], state["turn"]), "move": move}
+
+    def _judge_variant(self, protocol: str, history: list, state: dict, movetime: int) -> dict | None:
+        lines = self.variant_engine.analyse(protocol, history, movetime, 1)["lines"]
+        if not lines or not any(legal[:4] == lines[0]["moves"][0] for legal in state["legal"]):
+            return None
+        return {"score": variant_score(lines[0]["score"], state["turn"]), "move": lines[0]["moves"][0]}
 
     def _chess(self, state: dict, movetime: int) -> dict:
         answer = self.analyst.analyse(state["fen"], movetime, LINES)

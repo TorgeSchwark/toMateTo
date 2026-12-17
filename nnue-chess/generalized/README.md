@@ -199,6 +199,17 @@ fand darin wenig Neues. **Warum** die beschneidende Suche schwächere Lernziele 
 untersucht, ebenso nicht, ob sie mit viel mehr Knoten aufholt. Das je Spiel weitertrainierte
 Fokus-Netz war nach einer Runde **nicht messbar besser** als das allgemeine.
 
+### Entschiedene Partien
+
+Eine Self-Play-Partie wird gewertet statt ausgespielt, sobald 5 Halbzüge lang |Wert| über der Schwelle
+`--adjudicate` liegt. Gemessen auf 12×12 „madness“ mit trainiertem Netz: je 100.000 Stellungen mit
+Schwelle 2500 und 1000, beide Male vom selben Netz aus 8 Epochen trainiert. Die Daten mit 1000 waren in
+**26 % weniger Zeit** erzeugt (Partien im Schnitt 110 statt 147 Halbzüge), das Netz daraus holte gegen
+das andere **+8 Elo** (95 %: −8 … +25, 1200 Partien, 4000 Knoten). Die Pipeline nimmt deshalb 1000
+(`--adjudicate 2500` stellt den alten Wert ein); mit der Regel-Bewertung bleibt es bei 2500. Es ist
+**eine** Runde auf **einem** Spiel – über viele Runden ist die Wirkung nicht gemessen. Auf ElonsGame
+(20×20) spart die Schwelle nur rund 8 %.
+
 ## Sofort-Gegner und Spielstufen
 
 Jedes neue Spiel ist **sofort** spielbar: Die Regel-Bewertung (aus Beweglichkeit und Sonderregeln, `src/encoding.cpp`)

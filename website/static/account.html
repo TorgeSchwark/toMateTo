@@ -15,11 +15,11 @@ form .btn{align-self:flex-start}
 .stats dt{color:var(--muted)}
 .stats dd{margin:0}
 .ok{color:#9be8b4}
-.panel.main{border:2px solid var(--gold);background:rgba(245,208,66,.08)}
+.panel.main{border:2px solid var(--gold);background:rgba(227,154,88,.08)}
 .step{display:inline-flex;align-items:center;justify-content:center;width:1.7em;height:1.7em;border-radius:50%;
   background:var(--gold);color:#16130f;font:700 .9rem system-ui,sans-serif;margin-right:8px}
-.lead{margin:0 0 16px;color:var(--muted);font-size:1.02rem;line-height:1.5;max-width:70ch}
-.notice{background:rgba(245,208,66,.14);border:1px solid var(--gold);border-radius:10px;padding:12px 16px;margin:0 0 16px;line-height:1.5}
+.lead{margin:0 0 16px;color:var(--muted);font-size:1.02rem;line-height:1.5}
+.notice{background:rgba(227,154,88,.14);border:1px solid var(--gold);border-radius:10px;padding:12px 16px;margin:0 0 16px;line-height:1.5}
 </style>
 </head>
 <body>
@@ -80,76 +80,6 @@ form .btn{align-self:flex-start}
     </div>
   </div>
 
-  <div class="columns" id="member" hidden>
-    <section class="panel">
-      <h2 id="memberName"></h2>
-      <dl class="stats" id="stats">
-        <dt>Elo</dt><dd id="rating"></dd>
-        <dt>Siege / Niederlagen / Remis</dt><dd id="record"></dd>
-      </dl>
-      <div class="row">
-        <a class="btn primary" href="/play">Gegen die Engine spielen</a>
-        <a class="btn" href="/lobby">Gegen Spieler</a>
-        <button class="btn" type="button" id="logout">Abmelden</button>
-      </div>
-      <div class="row" id="extras" style="margin-top:12px" hidden>
-        <a class="btn small" id="duelsLink" href="/duels" hidden>Eigenes Engine-Duell</a>
-        <a class="btn small" id="analysisLink" href="/analyse" hidden>Partien analysieren</a>
-      </div>
-    </section>
-
-    <section class="panel" id="gamesPanel" hidden>
-      <h2>Meine Spiele</h2>
-      <ul id="myGames" style="list-style:none;margin:0;padding:0"></ul>
-      <p class="hint" id="noGames" hidden>Du hast noch kein Spiel gespeichert.</p>
-      <div class="error" id="gamesError" role="alert"></div>
-    </section>
-
-    <section class="panel main" id="upgradePanel" hidden>
-      <h2>Konto daraus machen</h2>
-      <p class="hint" style="margin-top:0">Du bist als Gast hier: Dein Name und deine Partien verschwinden nach einem Tag ohne Besuch. Wähle ein Passwort – dann bleibt alles, und du bekommst eine Wertung.</p>
-      <form id="upgradeForm">
-        <label class="field">Passwort (mindestens 8 Zeichen)
-          <input type="password" name="password" autocomplete="new-password" required minlength="8" maxlength="200">
-        </label>
-        <label class="field">Passwort wiederholen
-          <input type="password" name="repeat" autocomplete="new-password" required minlength="8" maxlength="200">
-        </label>
-        <button class="btn primary" type="submit">Konto anlegen</button>
-        <div class="error" role="alert"></div>
-      </form>
-    </section>
-
-    <section class="panel" id="passwordPanel">
-      <h2>Passwort ändern</h2>
-      <form id="passwordForm">
-        <label class="field">Bisheriges Passwort
-          <input type="password" name="old" autocomplete="current-password" required maxlength="200">
-        </label>
-        <label class="field">Neues Passwort
-          <input type="password" name="new" autocomplete="new-password" required minlength="8" maxlength="200">
-        </label>
-        <button class="btn" type="submit">Ändern</button>
-        <div class="error" role="alert"></div>
-        <p class="ok" role="status"></p>
-        <p class="hint">Andere Geräte werden dabei abgemeldet.</p>
-      </form>
-    </section>
-
-    <section class="panel">
-      <h2 id="deleteTitle">Konto löschen</h2>
-      <p class="hint" id="deleteHint">Name, Anmeldedaten und Bewertungen werden gelöscht. Laufende Partien enden ohne Wertung.
-        In den Partien deiner Gegner steht danach „Gelöschtes Konto“. Das lässt sich nicht rückgängig machen.</p>
-      <form id="deleteForm">
-        <label class="field" id="deletePassword">Passwort zur Bestätigung
-          <input type="password" name="password" autocomplete="current-password" maxlength="200">
-        </label>
-        <label class="row" id="deleteGames"><input type="checkbox" name="games"> <span>Auch meine Custom Games löschen</span></label>
-        <button class="btn" type="submit" id="deleteButton">Konto löschen</button>
-        <div class="error" role="alert"></div>
-      </form>
-    </section>
-  </div>
 </div>
 
 <script src="/static/config.js"></script>
@@ -160,7 +90,6 @@ form .btn{align-self:flex-start}
 <script>
 'use strict';
 const $ = id => document.getElementById(id);
-let isGuest = false;
 
 // Nach dem Anmelden zurueck - aber nur auf Seiten dieser Website.
 function nextPage(){
@@ -202,107 +131,17 @@ bindForm('registerForm', async data => {
   await Site.request('/api/register', { name:data.name, password:data.password });
   location.href = nextPage();
 });
-bindForm('upgradeForm', async data => {
-  if (data.password !== data.repeat) throw new Error(t('Die Passwörter sind verschieden.'));
-  await Site.request('/api/account/upgrade', { password:data.password });
-  location.href = '/account';
-});
-bindForm('passwordForm', async (data, form) => {
-  form.querySelector('.ok').textContent = '';
-  await Site.request('/api/account/password', data);
-  form.reset();
-  form.querySelector('.ok').textContent = t('Passwort geändert.');
-});
-
-// Zweimal klicken: das erste Mal wird nur nachgefragt.
-let armed = 0;
-bindForm('deleteForm', async (data, form) => {
-  const button = $('deleteButton');
-  const label = isGuest ? t('Gast-Daten löschen') : t('Konto löschen');
-  if (Date.now() - armed > 6000){
-    armed = Date.now();
-    button.textContent = t('Wirklich endgültig löschen?');
-    setTimeout(() => { if (Date.now() - armed >= 6000) button.textContent = label; }, 6100);
-    return;
-  }
-  armed = 0;
-  button.textContent = label;
-  await Site.request('/api/account/delete', { password:data.password || '', delete_games:data.games === 'on' });
-  location.href = '/account';
-});
-
-$('logout').addEventListener('click', async () => {
-  await Site.request('/api/logout', {});
-  location.href = '/account';
-});
-
-// Eigene Spiele ansehen und loeschen (Loeschen erst beim zweiten Klick).
-async function loadMyGames(){
-  const { variants } = await Site.request('/api/variants');
-  const list = $('myGames');
-  list.textContent = '';
-  for (const game of variants.filter(v => v.mine && !v.original)){
-    const item = Site.node('li', undefined, 'row');
-    item.style.cssText = 'justify-content:space-between;margin-top:8px';
-    const link = Site.node('a', game.name + ' (' + game.width + '×' + game.height + ')');
-    link.href = '/play?id=' + game.id;
-    link.style.color = 'inherit';
-    const button = Site.node('button', t('Löschen'), 'btn small');
-    button.type = 'button';
-    let armedAt = 0;
-    button.addEventListener('click', async () => {
-      if (Date.now() - armedAt > 4000){
-        armedAt = Date.now();
-        button.textContent = t('Wirklich löschen?');
-        setTimeout(() => { if (Date.now() - armedAt >= 4000) button.textContent = t('Löschen'); }, 4100);
-        return;
-      }
-      button.disabled = true;
-      $('gamesError').textContent = '';
-      try{
-        await Site.request('/api/variants/' + game.id + '/delete', {});
-        await loadMyGames();
-      }catch(e){ $('gamesError').textContent = e.message; button.disabled = false; }
-    });
-    item.append(link, button);
-    list.appendChild(item);
-  }
-  $('noGames').hidden = list.children.length > 0;
-}
-
 (async function start(){
   await Site.ready;
-  if (!Site.user){
+  // Angemeldet gibt es nur noch das eigene Profil (dort stehen auch Passwort, Abmelden und Löschen)
+  if (Site.user){ location.replace('/profile' + location.hash); return; }
+  {
     const open = !Site.status || Site.status.registration_open !== false;
     $('registerPanel').hidden = !open;
     $('registerClosed').hidden = open;
     $('guestPanel').hidden = !open;
     $('visitor').hidden = false;
     return;
-  }
-  const me = await Site.request('/api/account');
-  isGuest = me.guest;
-  $('memberName').textContent = me.guest ? t('{name} (Gast)', { name:me.name }) : me.name;
-  $('stats').hidden = me.guest;
-  if (!me.guest){
-    $('rating').textContent = me.rating;
-    $('record').textContent = me.wins + ' / ' + me.losses + ' / ' + me.draws;
-  }
-  $('upgradePanel').hidden = !me.guest;
-  $('passwordPanel').hidden = me.guest;
-  $('deletePassword').hidden = me.guest;
-  $('deleteGames').hidden = me.guest;
-  $('deleteTitle').textContent = me.guest ? t('Gast-Daten löschen') : t('Konto löschen');
-  $('deleteButton').textContent = me.guest ? t('Gast-Daten löschen') : t('Konto löschen');
-  if (me.guest) $('deleteHint').textContent = t('Dein Gast-Name und alles, was dazu gehört, wird sofort gelöscht.');
-  const features = Site.status.features || {};
-  $('duelsLink').hidden = !features.duels;
-  $('analysisLink').hidden = !features.analysis;
-  $('extras').hidden = !features.duels && !features.analysis;
-  $('member').hidden = false;
-  if (!me.guest){
-    $('gamesPanel').hidden = false;
-    loadMyGames().catch(e => { $('gamesError').textContent = e.message; });
   }
 })();
 </script>

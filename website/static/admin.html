@@ -80,7 +80,16 @@ textarea{width:100%;font:.95rem/1.5 system-ui,sans-serif;padding:8px 10px;border
     <label class="check"><input type="checkbox" data-switch="auto_limits"> <span>Grenzen automatisch an Besucher und Temperatur anpassen (die Zahlen unten sind dann Ausgangs- bzw. Höchstwerte)</span></label>
     <label class="check"><input type="checkbox" data-switch="registration_open"> <span>Neue Konten erlauben</span></label>
     <label class="check"><input type="checkbox" data-switch="pondering"> <span>Vorausrechnen, während ein Mensch überlegt</span></label>
-    <label class="check"><input type="checkbox" data-switch="idle_training"> <span>Training im Leerlauf (Custom Games)<b class="hint" id="trainingLocked" hidden> – auf diesem Rechner gesperrt</b></span></label>
+    <label class="check"><input type="checkbox" data-switch="idle_training"> <span>Training im Leerlauf (Custom Games; sonst läuft die Pipeline extern auf dem Laptop: <code>game_pipeline.py</code>)<b class="hint" id="trainingLocked" hidden> – auf diesem Rechner gesperrt</b></span></label>
+    <label class="field">Wer rechnet die Züge für eigene Spiele, Analysen und Duelle?
+      <select id="compute_mode">
+        <option value="local">Nur dieser Rechner (Pi)</option>
+        <option value="remote_first">Fremde Rechner (Worker) zuerst, der Pi springt ein</option>
+        <option value="remote_only">Nur Worker – fällt keiner aus: Partien pausieren, der Pi rechnet nicht</option>
+      </select>
+    </label>
+    <p class="hint">Bei „Nur Worker“ sehen alle Besucher einen Hinweis, Partien gegen den Computer pausieren (ohne zu verfallen) und
+      gehen von selbst weiter, sobald ein Worker wieder da ist. Schach mit dem NNUE-Netz rechnet immer auf dem Pi.</p>
     <p class="hint">Mit Vorausrechnen oder Training rechnet der Pi oft unter Volllast. Dafür braucht er einen aktiven Kühler
       und ein kräftiges Netzteil.</p>
     <form id="limitsForm">
@@ -207,6 +216,18 @@ textarea{width:100%;font:.95rem/1.5 system-ui,sans-serif;padding:8px 10px;border
   </section>
 
   <section class="panel">
+    <h2>Fremde Rechner (Worker)</h2>
+    <p class="hint">Wer das Repository hat, kann mit <code>python3 worker/tomateto_worker.py --server https://tomateto.win --threads 16</code>
+      seine Kerne leihen. Ein neuer Worker bekommt erst Arbeit, wenn du ihn hier bestätigst. Er rechnet Computerzüge in
+      eigenen Spielen; ist keiner frei oder zu langsam, rechnet der Server selbst.</p>
+    <p class="hint" id="workerSummary"></p>
+    <div class="scroll-x scroll-list short"><table>
+      <thead><tr><th>Status</th><th>Name</th><th>Threads</th><th>Aufgaben</th><th>Fehler</th><th>Rechenzeit</th><th></th></tr></thead>
+      <tbody id="workers"></tbody>
+    </table></div>
+  </section>
+
+  <section class="panel">
     <h2>Partien gegen die Engine</h2>
     <p class="hint">Ergebnis aus Sicht des Spielers, ohne Namen. Neueste zuerst (höchstens 1000).</p>
     <div class="scroll-x scroll-list tall"><table>
@@ -328,6 +349,30 @@ async function loadEngines(){
   }
 }
 
+async function loadWorkers(){
+  const data = await request('/api/admin/workers');
+  $('workers').textContent = '';
+  const online = data.workers.filter(w => w.online && w.approved).length;
+  $('workerSummary').textContent = data.workers.length + ' angemeldet · ' + online + ' gerade bereit · Programmstand ' + data.code;
+  for (const w of data.workers){
+    const tr = row('workers');
+    const status = document.createElement('div');
+    status.appendChild(el('span', !w.approved ? 'wartet auf Freigabe' : w.online ? (w.code_ok ? 'bereit' : 'veralteter Stand') : 'offline',
+      'tag' + (w.approved && w.online && w.code_ok ? ' active' : '')));
+    cell(tr, status);
+    cell(tr, w.name);
+    cell(tr, String(w.threads));
+    cell(tr, String(w.jobs));
+    cell(tr, String(w.failed));
+    cell(tr, w.seconds + ' s');
+    const buttons = document.createElement('div');
+    const act = async (what) => { await request('/api/admin/workers/' + w.id + '/' + what, {}); loadWorkers().catch(showError); };
+    buttons.appendChild(button(w.approved ? 'Sperren' : 'Freigeben', () => act(w.approved ? 'revoke' : 'approve')));
+    buttons.appendChild(button('Löschen', () => act('delete')));
+    cell(tr, buttons);
+  }
+}
+
 async function loadGames(){
   const data = await request('/api/admin/games');
   $('games').textContent = '';
@@ -358,7 +403,9 @@ async function loadVariants(){
     cell(tr, v.pieces.map(p => p.name).join(', '));
     cell(tr, when(v.created));
     // Zweimal klicken zum Loeschen (statt eines Dialogs).
-    cell(tr, v.builtin ? 'eingebaut' : button('Löschen', async b => {
+    const actions = document.createElement('div');
+    if (v.builtin) actions.appendChild(el('span', 'eingebaut'));
+    else actions.appendChild(button('Löschen', async b => {
       if (b.dataset.armed !== '1'){
         b.dataset.armed = '1';
         b.textContent = 'Wirklich löschen?';
@@ -368,6 +415,11 @@ async function loadVariants(){
       try{ await request('/api/admin/variants/delete', { id: v.id }); await loadVariants(); }
       catch(e){ showError(e); }
     }));
+    if (!v.builtin) actions.appendChild(button(v.original ? 'Kein Original mehr' : 'Zum Original machen', async () => {
+      try{ await request('/api/admin/variants/' + v.id + '/original/' + (v.original ? 'clear' : 'set'), {}); await loadVariants(); }
+      catch(e){ showError(e); }
+    }));
+    cell(tr, actions);
   }
 }
 
@@ -490,6 +542,7 @@ function showSettings(data){
     box.checked = !!data[name] && possible;
     box.disabled = !possible;
   }
+  if (document.activeElement !== $('compute_mode')) $('compute_mode').value = data.compute_mode || 'local';
   $('trainingLocked').hidden = !(data.available && data.available.idle_training === false);
   $('liveMatches').textContent = data.live_matches === undefined ? ''
     : 'Gerade laufen ' + data.live_matches + ' (mit einem Zug in den letzten 30 Minuten).';
@@ -511,6 +564,7 @@ async function save(changes, state, done){
 }
 for (const box of document.querySelectorAll('[data-switch]'))
   box.addEventListener('change', () => save({ [box.dataset.switch]: box.checked }, 'operationState', 'Gespeichert.'));
+$('compute_mode').addEventListener('change', () => save({ compute_mode: $('compute_mode').value }, 'operationState', 'Gespeichert.'));
 $('limitsForm').addEventListener('submit', event => {
   event.preventDefault();
   const changes = {};
@@ -528,7 +582,7 @@ $('legalForm').addEventListener('submit', event => {
 });
 
 /* ---------------- Feedback ---------------- */
-const FEEDBACK_KINDS = { idea: 'Idee', bug: 'Fehler', game: 'Spiel', other: 'Sonstiges' };
+const FEEDBACK_KINDS = { idea: 'Idee', bug: 'Fehler', game: 'Spiel', other: 'Sonstiges', puzzle: 'Rätsel' };
 async function loadFeedback(deleteId){
   const data = await request('/api/admin/feedback', deleteId === undefined ? undefined : { delete: deleteId });
   const box = $('feedbackList');
@@ -554,7 +608,17 @@ async function loadFeedback(deleteId){
     remove.type = 'button';
     remove.textContent = 'Löschen';
     remove.addEventListener('click', () => loadFeedback(item.id).catch(showError));
-    entry.append(head, text, remove);
+    entry.append(head, text);
+    const puzzleId = /^\/puzzles\?id=(\d+)$/.exec(item.page || '');
+    if (puzzleId){   // Rueckmeldung zu einem Raetsel: Link zum Raetsel
+      const link = document.createElement('a');
+      link.className = 'btn small';
+      link.href = '/puzzle-feedback?puzzle=' + puzzleId[1];
+      link.textContent = 'Rätsel ansehen';
+      link.style.marginRight = '8px';
+      entry.append(link);
+    }
+    entry.append(remove);
     box.appendChild(entry);
   }
 }
@@ -825,6 +889,8 @@ loadFeedback().catch(showError);
 // Ein aelterer Server (vor dem Neustart) kennt keine Bewertungen.
 loadVotes().catch(e => { if (e.message === 'not found') $('votesSection').hidden = true; else showError(e); });
 setInterval(() => loadEngines().catch(showError), 5000);
+loadWorkers().catch(showError);
+setInterval(() => loadWorkers().catch(showError), 10000);
 // Ein aelterer Server (vor dem Umschalten) kennt diese beiden noch nicht.
 const optional = e => { if (e.message !== 'not found') showError(e); };
 loadSystem().catch(optional);

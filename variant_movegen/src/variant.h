@@ -10,9 +10,14 @@
 
 #include <array>
 #include <bitset>
+#include <cstddef>
 #include <cstdint>
 #include <string>
 #include <vector>
+
+#if defined(__AVX2__) && defined(__BMI2__)
+#include <immintrin.h>
+#endif
 
 namespace vmg {
 
@@ -90,6 +95,9 @@ struct PieceType {
     std::bitset<kLutWidth * kLutWidth> capture_jump_lut; // von finalize() gefuellt
     std::bitset<kLutWidth * kLutWidth> block_lut;        // ebenso
     std::bitset<kLutWidth * kLutWidth> ward_lut;         // ebenso
+    // von finalize(): dieselben Versaetze wie block_lut / ward_lut als Liste,
+    // jeder nur einmal
+    std::vector<Offset> block_set, ward_set;
     // von finalize(): was bei kAnyTarget zur Wahl steht - weder Koenig noch
     // Bauer noch sie selbst und nichts, was ueber seine Verwandlungen wieder
     // zu einer "beliebig"-Figur fuehrt (so fuehrt nie etwas im Kreis)
@@ -123,6 +131,14 @@ struct Variant {
     // eigenen Richtung ray_view[farbe][d] darauf zu - hoechstens ray_limit weit
     // (0: niemand dieser Farbe schlaegt je aus dieser Richtung).
     std::array<std::array<uint8_t, kDirs>, 2> ray_view{}, ray_limit{};
+    // Jede Sperr- bzw. Abwehrregel einmal (Figurentyp, Versatz aus ihrer
+    // Sicht): so laesst sich "wer sperrt dieses Feld?" vom Feld aus
+    // beantworten, ohne das ganze Brett abzulaufen
+    struct ZoneRule {
+        int type = 0, dx = 0, dy = 0;
+    };
+    std::vector<ZoneRule> block_rules, ward_rules;
+    uint32_t zone_mask = 0; // Bit je Figurentyp mit Sperr- oder Abwehrfeldern
 
     void finalize();
     std::string validate() const; // "" wenn in Ordnung
@@ -143,6 +159,31 @@ struct Position {
     int halfmove = 0;
     int fullmove = 1;
 };
+
+// Ruft f(Feld) fuer jedes besetzte der ersten `squares` Felder, aufsteigend.
+// Mit AVX2 werden 32 Felder auf einmal geprueft: auf grossen, meist leeren
+// Brettern (20x20 = 400 Felder) sehr viel schneller als Feld fuer Feld.
+template <class F>
+inline void for_each_piece(const Position& p, int squares, F&& f) {
+    int sq = 0;
+#if defined(__AVX2__) && defined(__BMI2__)
+    static_assert(sizeof(Cell) == 3 && offsetof(Cell, type) == 0);
+    const char* bytes = reinterpret_cast<const char*>(p.cells.data());
+    // Ein Bit je Byte: Vorzeichen frei, also kein "type = -1" (die beiden
+    // anderen Bytes einer Zelle sind nie negativ und werden ausgeblendet).
+    auto filled = [bytes](int offset) {
+        const __m256i v = _mm256_loadu_si256(reinterpret_cast<const __m256i*>(bytes + offset));
+        return ~static_cast<uint32_t>(_mm256_movemask_epi8(v));
+    };
+    for (; sq + 32 <= squares; sq += 32) {
+        uint32_t occupied = _pext_u32(filled(3 * sq), 0x49249249u) | _pext_u32(filled(3 * sq + 32), 0x92492492u) << 11 |
+                            _pext_u32(filled(3 * sq + 64), 0x24924924u) << 22;
+        for (; occupied; occupied &= occupied - 1) f(sq + __builtin_ctz(occupied));
+    }
+#endif
+    for (; sq < squares; ++sq)
+        if (!p.cells[static_cast<std::size_t>(sq)].empty()) f(sq);
+}
 
 enum class Kind : uint8_t { Normal = 0, Double = 1, EnPassant = 2, Castle = 3, Evolve = 4 };
 

@@ -45,6 +45,7 @@ select{padding:6px 8px;border-radius:8px;max-width:100%}
 
     <aside id="side" hidden>
       <h2 id="title">Engine-Duell</h2>
+      <div id="infoBox"></div>
       <section class="panel" id="matchup" hidden>
         <p id="whiteName"></p>
         <p id="blackName"></p>
@@ -109,6 +110,7 @@ let options = null;     // Engines, Spiele, Tempo
 let due = 0;            // ab dann darf der naechste Zug geholt werden
 let stepping = false;   // eine Zug-Anfrage laeuft
 let paused = false;
+let noCompute = false;   // kein Rechner da: das Duell wartet
 let busy = false;       // der Server hatte gerade keinen freien Rechenplatz
 let lost = 0;           // so oft hintereinander kam keine Antwort an
 const ANSWER_MS = 45000; // laenger als jeder Zug rechnet
@@ -132,6 +134,7 @@ function show(data){
   const first = !duel || duel.id !== data.id;
   duel = data;
   busy = !!data.busy;
+  noCompute = !!data.no_compute;
   due = performance.now() + data.wait * 1000;
   if (first){
     paused = false;
@@ -142,7 +145,7 @@ function show(data){
   $('boardSide').hidden = false;
   if (!review.viewing()) draw(duel.state, duel.last);
   review.update(duel.ply);
-  if (first){ $('rateCard').hidden = true; ratedFor = 0; }
+  if (first){ $('rateCard').hidden = true; ratedFor = 0; Site.infoButton($('infoBox'), duel.variant_id); }
   if (duel.variant_id && duel.ply >= WATCHED_PLIES && ratedFor !== duel.id){
     ratedFor = duel.id;
     Site.rateCard($('rateCard'), duel.variant_id);
@@ -199,6 +202,8 @@ function renderStatus(){
     text = t('Rückblick – das Duell wartet.');
   } else if (paused){
     text = t('Pausiert.');
+  } else if (noCompute){
+    text = t('Die Rechenleistung ist gerade nicht verfügbar. Das Duell pausiert und läuft weiter, sobald sie zurück ist.');
   } else if (busy){
     text = t('Gerade rechnen andere – gleich geht es weiter.');
   } else {
@@ -351,7 +356,7 @@ $('again').addEventListener('click', () => { $('setup').hidden = false; $('setup
 
 (async function start(){
   await Site.ready;
-  if (!Site.user){ location.href = Site.loginUrl(); return; }
+  if (!Site.user){ Site.loginNeeded(t('Engine-Duelle sind momentan einzelnen Konten vorbehalten. Melde dich an und versuche es erneut.')); return; }
   try{
     options = await Site.request('/api/duels');
   }catch(e){ $('error').textContent = e.message; return; }
@@ -365,6 +370,12 @@ $('again').addEventListener('click', () => { $('setup').hidden = false; $('setup
   $('setup').hidden = !!duel && running();
   showOlder();
 })();
+</script>
+<script>
+// Handy: der Spiel-Tipps-Knopf steht ueberall direkt unter dem Brett
+if (matchMedia('(max-width: 760px)').matches){ const board = document.querySelector('.board-box'), tips = document.getElementById('infoBox'); if (board && tips){ board.after(tips); tips.style.cssText = 'display:block;position:relative;clear:both;margin:10px 0 0'; }
+  const names = document.getElementById('matchup');   // Namen (Weiss zuerst) ueber das Brett
+  if (board && names) board.before(names); }
 </script>
 </body>
 </html>

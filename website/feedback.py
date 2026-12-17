@@ -12,7 +12,7 @@ import time
 from db import Database
 from errors import ApiError
 
-KINDS = ("idea", "bug", "game", "other")
+KINDS = ("idea", "bug", "game", "other", "puzzle")
 MAX_TEXT = 2000
 MAX_STORED = 2000
 

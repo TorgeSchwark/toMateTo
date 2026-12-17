@@ -5,6 +5,11 @@
 #include <cmath>
 #include <cstdlib>
 #include <ctime>
+#ifdef _WIN32
+#define WIN32_LEAN_AND_MEAN
+#define NOMINMAX
+#include <windows.h>
+#endif
 #include <random>
 #include <sstream>
 
@@ -104,21 +109,29 @@ void learn(int& h, int bonus) { h += bonus - h * std::abs(bonus) / kHistoryLimit
 uint64_t position_hash(const VariantTables& t, const vmg::Position& p) {
     const Zobrist& z = zobrist();
     uint64_t h = p.side == vmg::BLACK ? z.side : 0;
-    for (int sq = 0; sq < t.squares; ++sq) {
+    vmg::for_each_piece(p, t.squares, [&](int sq) {
         const vmg::Cell& c = p.cells[static_cast<std::size_t>(sq)];
-        if (c.empty()) continue;
         const int moved = c.moved && (t.moved_mask >> c.type & 1u) ? 1 : 0;
         h ^= z.piece[static_cast<std::size_t>(((sq * vmg::kMaxTypes + c.type) * 2 + c.color) * 2 + moved)];
-    }
+    });
     if (p.ep_square >= 0) h ^= z.en_passant[static_cast<std::size_t>(p.ep_square)];
     return h;
 }
 
+#ifdef _WIN32
+double thread_cpu_seconds() {
+    FILETIME created, exited, kernel, user;
+    GetThreadTimes(GetCurrentThread(), &created, &exited, &kernel, &user);
+    const auto ticks = [](const FILETIME& f) { return static_cast<double>((static_cast<uint64_t>(f.dwHighDateTime) << 32) | f.dwLowDateTime); };
+    return 1e-7 * (ticks(kernel) + ticks(user));
+}
+#else
 double thread_cpu_seconds() {
     timespec now{};
     clock_gettime(CLOCK_THREAD_CPUTIME_ID, &now);
     return static_cast<double>(now.tv_sec) + 1e-9 * static_cast<double>(now.tv_nsec);
 }
+#endif
 
 SearchOptions SearchOptions::standard() {
     SearchOptions o;
@@ -199,10 +212,11 @@ Searcher::Searcher(const VariantTables& tables, Evaluator& evaluator, int table_
       capture_history_(static_cast<std::size_t>(vmg::kMaxTypes * vmg::kMaxSquares * (vmg::kMaxTypes + 1)), 0),
       counter_(static_cast<std::size_t>(2 * vmg::kMaxTypes * vmg::kMaxSquares)),
       frames_(new Frame[kMaxPly + 1]), structure_correction_(2 * kCorrectionSize, 0),
-      material_correction_(2 * kCorrectionSize, 0) {}
+      material_correction_(2 * kCorrectionSize, 0), eval_cache_(std::size_t(1) << kEvalCacheBits) {}
 
 void Searcher::clear() {
     std::fill(table_->begin(), table_->end(), Entry{});
+    std::fill(eval_cache_.begin(), eval_cache_.end(), EvalSlot{});
     std::fill(history_score_.begin(), history_score_.end(), 0);
     std::fill(piece_to_.begin(), piece_to_.end(), 0);
     std::fill(capture_history_.begin(), capture_history_.end(), 0);
@@ -214,15 +228,14 @@ void Searcher::clear() {
 Searcher::Keys Searcher::structure_keys(const vmg::Position& p) const {
     const Zobrist& z = zobrist();
     Keys keys;
-    for (int sq = 0; sq < t_.squares; ++sq) {
+    vmg::for_each_piece(p, t_.squares, [&](int sq) {
         const vmg::Cell& c = p.cells[static_cast<std::size_t>(sq)];
-        if (c.empty()) continue;
         // Material zaehlt jede Figur (Summe: die Anzahl macht den Unterschied)
         keys.material += z.piece[static_cast<std::size_t>((c.type * 2 + c.color) * 4 + 3)];
         const vmg::PieceType& type = t_.v.types[static_cast<std::size_t>(c.type)];
         if (type.pawn || type.royal)
             keys.structure ^= z.piece[static_cast<std::size_t>(((sq * vmg::kMaxTypes + c.type) * 2 + c.color) * 2)];
-    }
+    });
     keys.material ^= keys.material >> 29;
     return keys;
 }
@@ -325,9 +338,28 @@ int Searcher::order_value(const vmg::Position& p, Frame& frame, const vmg::Move&
 void Searcher::generate(const vmg::Position& p, int ply, bool noisy_only, const Entry* tt_entry) {
     Frame& frame = frames_[ply];
     frame.scratch.clear();
-    for (int sq = 0; sq < t_.squares; ++sq) {
-        const vmg::Cell& c = p.cells[static_cast<std::size_t>(sq)];
-        if (c.type >= 0 && c.color == p.side) vmg::pseudo_moves(t_.v, p, sq, frame.scratch);
+    // Sperr- und Abwehrfelder nur einmal fuer alle Figuren ausrechnen (die
+    // Figurenliste fuer den Abtausch bringt sie mit); nur Schlaege gesucht: die
+    // sicher ruhigen Zuege gar nicht erst erzeugen
+    frame.has_context = false;
+    const vmg::Zones* zones = &frame.zones;
+    if (options_.see) {
+        frame.context.pieces.build(t_, p);
+        zones = &frame.context.pieces.zones;
+    } else {
+        frame.zones.build(t_.v, p);
+    }
+    if (options_.see) {
+        // die eigenen Figuren stehen schon in der Liste (in derselben Reihenfolge)
+        const auto side = static_cast<std::size_t>(p.side);
+        for (int i = 0; i < frame.context.pieces.count[side]; ++i)
+            vmg::pseudo_moves(t_.v, p, frame.context.pieces.squares[side][static_cast<std::size_t>(i)], frame.scratch,
+                              *zones, noisy_only);
+    } else {
+        vmg::for_each_piece(p, t_.squares, [&](int sq) {
+            if (p.cells[static_cast<std::size_t>(sq)].color == p.side)
+                vmg::pseudo_moves(t_.v, p, sq, frame.scratch, *zones, noisy_only);
+        });
     }
     frame.list.clear();
     for (const vmg::Move& m : frame.scratch) {
@@ -337,8 +369,6 @@ void Searcher::generate(const vmg::Position& p, int ply, bool noisy_only, const 
         s.move = m;
         s.noisy = noisy;
     }
-    frame.has_context = false;
-    if (options_.see) frame.context.pieces.build(t_, p);
     for (Scored& s : frame.list) {
         const vmg::Move& m = s.move;
         if (tt_entry && m.from == tt_entry->from && m.to == tt_entry->to && m.promo == tt_entry->promo &&
@@ -386,12 +416,11 @@ void Searcher::next_move(std::vector<Scored>& list, std::size_t i) {
 
 void Searcher::find_royals(const vmg::Position& p, Royals& out) const {
     out.count = 0;
-    for (int sq = 0; sq < t_.squares; ++sq) {
+    vmg::for_each_piece(p, t_.squares, [&](int sq) {
         const vmg::Cell& c = p.cells[static_cast<std::size_t>(sq)];
-        if (c.type >= 0 && c.color == p.side && (t_.v.royal_mask >> c.type & 1u) &&
-            out.count < static_cast<int>(out.square.size()))
+        if (c.color == p.side && (t_.v.royal_mask >> c.type & 1u) && out.count < static_cast<int>(out.square.size()))
             out.square[static_cast<std::size_t>(out.count++)] = static_cast<uint16_t>(sq);
-    }
+    });
 }
 
 bool Searcher::attacked(const vmg::Position& p, const Royals& royals) const {
@@ -405,10 +434,15 @@ bool Searcher::legal_after(const vmg::Position& p, const vmg::Position& next, co
     const bool king_moves = (t_.v.royal_mask >> p.cells[static_cast<std::size_t>(m.from)].type & 1u) != 0;
     // Wer nicht im Schach steht und eine Figur zieht, die auf keiner Geraden
     // zu einem eigenen Koenig liegt, kann ihn nicht entbloessen: Springer
-    // brauchen keine freie Bahn, und Gleiter nur entlang der Geraden. (Nicht
-    // mit Sperr- oder Abwehrfeldern, die mit ihrer Figur wandern - und nicht
-    // beim en passant, das ein drittes Feld leert.)
-    if (!checked && !king_moves && !t_.v.has_blocks && !t_.v.has_wards && m.kind != vmg::Kind::EnPassant) {
+    // brauchen keine freie Bahn, und Gleiter nur entlang der Geraden. Sperr-
+    // und Abwehrfelder halten nur auf; oeffnen kann sich eine Linie erst, wenn
+    // eine Figur MIT solchen Feldern wegzieht oder geschlagen wird. (Nicht beim
+    // en passant, das ein drittes Feld leert.)
+    const auto casts_zone = [&](int sq) {
+        const vmg::Cell& c = p.cells[static_cast<std::size_t>(sq)];
+        return !c.empty() && (t_.v.zone_mask >> c.type & 1u) != 0;
+    };
+    if (!checked && !king_moves && m.kind != vmg::Kind::EnPassant && !casts_zone(m.from) && !casts_zone(m.to)) {
         bool exposed = false;
         for (int i = 0; i < royals.count && !exposed; ++i)
             exposed = aligned(t_.v, m.from, royals.square[static_cast<std::size_t>(i)]);
@@ -424,7 +458,7 @@ bool Searcher::legal_after(const vmg::Position& p, const vmg::Position& next, co
 
 void Searcher::apply_policy(const vmg::Position& p, int ply, std::size_t first) {
     Frame& frame = frames_[ply];
-    frame.context.build(t_, p);
+    frame.context.build(t_, p, options_.see); // die Figurenliste hat generate() schon gebaut
     frame.has_context = true;
     frame.best_logit = -1e9f;
     MoveFeatures features;
@@ -470,8 +504,10 @@ int Searcher::quiescence(const vmg::Position& p, int alpha, int beta, int ply, i
     const int original_alpha = alpha;
     int raw = hit ? remembered.eval : kNoEval; // Bewertung ohne Korrektur
     const auto stand_pat = [&] {
-        if (raw == kNoEval) raw = eval_.evaluate(p);
-        return options_.corr ? correction(p, structure_keys(p), raw) : raw;
+        const uint64_t at = options_.qtt ? key : position_hash(t_, p);
+        EvalSlot& slot = eval_slot(at);
+        if (raw == kNoEval) raw = cached_eval(slot, p);
+        return options_.corr ? correction(p, cached_keys(slot, p), raw) : raw;
     };
     // Im Schach muss man reagieren - dort (am Anfang der Ruhesuche) alle Zuege
     Royals royals;
@@ -623,10 +659,11 @@ int Searcher::negamax(const vmg::Position& p, int depth, int alpha, int beta, in
     bool improving = false;
     stack_eval_[static_cast<std::size_t>(ply)] = kUnknownEval;
     if (!checked && (wants_eval || options_.corr || options_.improving)) {
-        if (raw == kNoEval) raw = eval_.evaluate(p);
+        EvalSlot& slot = eval_slot(key);
+        if (raw == kNoEval) raw = cached_eval(slot, p);
         static_eval = raw;
         if (options_.corr) {
-            keys = structure_keys(p);
+            keys = cached_keys(slot, p);
             static_eval = correction(p, keys, raw);
         }
         stack_eval_[static_cast<std::size_t>(ply)] = static_eval;

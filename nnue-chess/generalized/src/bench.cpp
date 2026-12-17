@@ -4,13 +4,16 @@
 //
 //   bench [--net hand|datei.gnn] [--policy fokus.pol] [--nodes 60000]
 //         [--variants 24] [--search standard] [--verbose 1]
+//         [--games runs/A/game.txt,runs/B/game.txt]   statt der Zufallsspiele
 //
 // "Regeln": erlaubte Zuege (mit Reihenfolge), jedes bedrohte Feld und perft.
 // "Suche":  bester Zug, Wert und Knotenzahl jeder Stellung.
 
 #include <cstdio>
+#include <fstream>
 #include <memory>
 #include <random>
+#include <sstream>
 #include <string>
 #include <vector>
 
@@ -51,10 +54,29 @@ std::vector<std::pair<std::string, vmg::Variant>> bench_games(int count) {
     return games;
 }
 
+// Spiele aus Dateien im Format von vmg_cli (wie runs/<Spiel>/game.txt)
+bool file_games(const std::string& list, std::vector<std::pair<std::string, vmg::Variant>>& games) {
+    std::stringstream paths(list);
+    std::string path;
+    while (std::getline(paths, path, ',')) {
+        std::ifstream in(path);
+        std::stringstream text;
+        text << in.rdbuf();
+        vmg::Variant v;
+        std::string error = "cannot read";
+        if (!in || !variant_from_text(text.str(), v, error)) {
+            std::fprintf(stderr, "%s: %s\n", path.c_str(), error.c_str());
+            return false;
+        }
+        games.push_back({path, v});
+    }
+    return !games.empty();
+}
+
 } // namespace
 
 int main(int argc, char** argv) {
-    std::string net_path = "hand", policy_path;
+    std::string net_path = "hand", policy_path, game_list;
     SearchOptions chosen = SearchOptions::standard();
     uint64_t node_limit = 60000;
     int count = 24;
@@ -65,6 +87,7 @@ int main(int argc, char** argv) {
         else if (a == "--policy") policy_path = value;
         else if (a == "--nodes") node_limit = std::stoull(value);
         else if (a == "--variants") count = std::stoi(value);
+        else if (a == "--games") game_list = value;
         else if (a == "--verbose") verbose = value == "1";
         else if (a == "--search" && SearchOptions::parse(value, chosen)) continue;
         else { std::fprintf(stderr, "unknown option %s\n", a.c_str()); return 1; }
@@ -77,7 +100,10 @@ int main(int argc, char** argv) {
     Checksum rules, search;
     uint64_t total_nodes = 0, standard_nodes = 0;
     double total_seconds = 0, standard_seconds = 0, rules_seconds = 0;
-    for (const auto& [name, variant] : bench_games(count)) {
+    std::vector<std::pair<std::string, vmg::Variant>> games;
+    if (game_list.empty()) games = bench_games(count);
+    else if (!file_games(game_list, games)) return 1;
+    for (const auto& [name, variant] : games) {
         // Als Text geschrieben und wieder gelesen muss dasselbe Spiel herauskommen
         {
             vmg::Variant again;

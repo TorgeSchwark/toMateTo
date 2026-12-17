@@ -1,0 +1,155 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<link rel="icon" href="/favicon.ico?v=2" sizes="32x32">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ToMateTo – Mithelfen</title>
+<link rel="stylesheet" href="/static/common.css">
+<link rel="stylesheet" href="/static/site.css">
+<style>
+.top .sitebar{flex:1 1 320px}
+#content{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:16px;max-width:1000px;margin:0 auto;align-items:start}
+@media (max-width:800px){#content{grid-template-columns:minmax(0,1fr)}}
+.steps{margin:0;padding-left:1.2rem;display:grid;gap:8px}
+.code{display:flex;gap:8px;margin-top:8px}
+.code input{flex:1;font:700 1.4rem ui-monospace,monospace;letter-spacing:.15em;text-transform:uppercase;text-align:center;padding:10px;min-width:0}
+.thanks{background:#1f7a4d;color:#fff;border-radius:10px;padding:14px;font-weight:600}
+table.t{width:100%;border-collapse:collapse;font-size:.95rem}
+table.t th,table.t td{text-align:left;padding:5px 8px;border-bottom:1px solid var(--line)}
+ul.keys{list-style:none;margin:0;padding:0;display:grid;gap:8px}
+ul.keys li{display:flex;justify-content:space-between;gap:10px;align-items:center}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header class="top"><div class="sitebar" id="siteBar"></div></header>
+  <div class="error" id="error" role="alert"></div>
+  <div id="content">
+    <section class="panel">
+      <h2>Mithelfen: Rätsel für alle erzeugen</h2>
+      <p>Dein Computer kann ToMateTo helfen: Das kleine Programm erzeugt Rätsel für unsere Spiele, prüft sie und schickt sie dir zu Ehren ein. Du musst nichts von Technik verstehen.</p>
+      <ol class="steps">
+        <li><b>Programm laden und starten.</b> <a class="btn small primary" href="/download/ToMateTo-Helfer.exe" download>Für Windows laden</a></li>
+        <li><b>Mit deinem Konto verbinden:</b> Das Programm zeigt einen Code. Gib ihn hier rechts ein – ein Passwort brauchst du im Programm nicht.</li>
+        <li><b>Spiel und Aufgabe wählen,</b> auf „Starten“ klicken, am Ende auf „Absenden“.</li>
+      </ol>
+      <p class="hint">Alles, was du schickst, wird vom Server nachgespielt und geprüft. Fehlerhafte oder erfundene Rätsel werden nicht angenommen, und jedes Rätsel merkt sich, von wem es kommt.</p>
+      <p class="hint">Für Programmierer: <code>python3 contributor/helper.py</code> im Repository.</p>
+    </section>
+
+    <section class="panel" id="needLogin" hidden>
+      <h2>Anmelden</h2>
+      <p>Zum Mithelfen brauchst du ein Konto (kein Gast).</p>
+      <a class="btn primary" id="loginLink" href="/account">Anmelden</a>
+    </section>
+
+    <section class="panel" id="mine" hidden>
+      <h2>Rechner verbinden</h2>
+      <label for="code">Code aus dem Programm</label>
+      <div class="code">
+        <input id="code" maxlength="9" placeholder="ABCD-2345" autocomplete="off" spellcheck="false">
+        <button type="button" class="btn primary" id="connect">Verbinden</button>
+      </div>
+      <div id="notice" class="notice" role="status"></div>
+      <h3>Deine Rechner</h3>
+      <ul class="keys" id="keys"></ul>
+      <h3>Deine Beiträge</h3>
+      <div id="thanks"></div>
+      <div id="items"></div>
+    </section>
+
+    <section class="panel">
+      <h3>Die fleißigsten Helfer</h3>
+      <ol class="plain scroll-list short" id="leaders"></ol>
+    </section>
+  </div>
+</div>
+
+<script src="/static/config.js"></script>
+<script src="/static/lang-en.js"></script>
+<script src="/static/i18n.js"></script>
+<script src="/static/site.js"></script>
+<script src="/static/levy.js"></script>
+<script>
+'use strict';
+const $ = id => document.getElementById(id);
+const node = Site.node;
+
+function drawLeaders(rows){
+  const list = $('leaders');
+  list.textContent = '';
+  for (const r of rows){
+    const li = node('li');
+    const a = node('a', r.name);
+    a.href = '/profile?id=' + r.id;
+    a.style.color = 'inherit';
+    li.append(a, document.createTextNode(' – ' + r.count));
+    list.appendChild(li);
+  }
+  if (!rows.length) list.appendChild(node('li', t('Noch niemand – du kannst der Erste sein!')));
+}
+
+async function load(){
+  if (!Site.user || Site.user.guest){
+    $('loginLink').href = Site.loginUrl();
+    $('needLogin').hidden = false;
+    try{ drawLeaders((await Site.request('/api/contrib/leaders')).leaders); }catch(e){}
+    return;
+  }
+  $('mine').hidden = false;
+  const data = await Site.request('/api/contrib/mine');
+  drawLeaders(data.leaders);
+  const keys = $('keys');
+  keys.textContent = '';
+  for (const k of data.keys){
+    const li = node('li');
+    const when = k.last_seen ? new Date(k.last_seen * 1000).toLocaleString() : t('noch nie benutzt');
+    li.append(node('span', k.name + ' · ' + when), (() => {
+      const b = node('button', t('Entfernen'), 'btn small');
+      b.type = 'button';
+      b.addEventListener('click', async () => { await Site.request('/api/contrib/keys/' + k.id + '/revoke', {}); load(); });
+      return b;
+    })());
+    keys.appendChild(li);
+  }
+  if (!data.keys.length) keys.appendChild(node('li', t('Noch kein Rechner verbunden.')));
+  const thanks = $('thanks');
+  thanks.textContent = '';
+  if (data.total) thanks.appendChild(node('div', t('Danke! Du hast {n} Rätsel beigetragen.', { n:data.total }), 'thanks'));
+  const items = $('items');
+  items.textContent = '';
+  if (data.items.length){
+    const table = node('table', undefined, 't');
+    const head = node('tr');
+    head.append(node('th', t('Spiel')), node('th', t('Angenommen')), node('th', t('Abgelehnt')));
+    table.appendChild(head);
+    for (const i of data.items){
+      const row = node('tr');
+      row.append(node('td', I18N.gameName(i.game)), node('td', String(i.accepted)), node('td', String(i.rejected)));
+      table.appendChild(row);
+    }
+    items.appendChild(table);
+  }
+}
+
+$('connect').addEventListener('click', async () => {
+  $('error').textContent = '';
+  $('notice').textContent = '';
+  try{
+    const r = await Site.request('/api/contrib/pair/approve', { code:$('code').value });
+    $('notice').textContent = t('Verbunden: „{name}“. Du kannst jetzt im Programm weitermachen.', { name:r.name });
+    $('code').value = '';
+    load();
+  }catch(e){ $('error').textContent = e.message; }
+});
+const prefill = new URLSearchParams(location.search).get('code');
+if (prefill) $('code').value = prefill;
+
+(async function start(){
+  await Site.ready;
+  try{ await load(); }catch(e){ $('error').textContent = e.message; }
+})();
+</script>
+</body>
+</html>

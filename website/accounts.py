@@ -165,6 +165,13 @@ class Accounts:
                 return
             self._leave_everything(db, user_id, "account_deleted")
             db.execute("DELETE FROM sessions WHERE user_id = ?", (user_id,))
+            db.execute("DELETE FROM friendships WHERE a_id = ? OR b_id = ?", (user_id, user_id))
+            db.execute("DELETE FROM messages WHERE from_id = ? OR to_id = ?", (user_id, user_id))
+            db.execute("DELETE FROM profiles WHERE user_id = ?", (user_id,))
+            db.execute("DELETE FROM puzzle_players WHERE user_id = ?", (user_id,))
+            db.execute("DELETE FROM puzzle_runs WHERE user_id = ?", (user_id,))
+            db.execute("DELETE FROM puzzle_rush WHERE user_id = ?", (user_id,))
+            db.execute("DELETE FROM contrib_keys WHERE user_id = ?", (user_id,))
             db.execute("DELETE FROM duels WHERE user_id = ?", (user_id,))
             db.execute("DELETE FROM waitlist WHERE user_id = ?", (user_id,))
             db.execute("UPDATE games SET nickname = ?, user_id = NULL WHERE user_id = ?", (GUEST_NAME, user_id))
@@ -177,6 +184,7 @@ class Accounts:
                            (GUEST_NAME, f"deleted:{user_id}", user_id))
             else:
                 db.execute("DELETE FROM users WHERE id = ?", (user_id,))
+        self.db.scrub()
 
     # ------------------------------------------------------------ Sitzungen
 
@@ -293,6 +301,13 @@ class Accounts:
                        "rating = 1000, wins = 0, losses = 0, draws = 0, last_seen = 0, blocked = 0, deleted = 1, "
                        "can_duel = 0, can_analyse = 0, many_games = 0, guest = 0 WHERE id = ?",
                        (DELETED_NAME, f"deleted:{user_id}", user_id))
+            db.execute("DELETE FROM friendships WHERE a_id = ? OR b_id = ?", (user_id, user_id))
+            db.execute("DELETE FROM messages WHERE from_id = ? OR to_id = ?", (user_id, user_id))
+            db.execute("DELETE FROM profiles WHERE user_id = ?", (user_id,))
+            db.execute("DELETE FROM puzzle_players WHERE user_id = ?", (user_id,))
+            db.execute("DELETE FROM puzzle_runs WHERE user_id = ?", (user_id,))
+            db.execute("DELETE FROM puzzle_rush WHERE user_id = ?", (user_id,))
+            db.execute("DELETE FROM contrib_keys WHERE user_id = ?", (user_id,))
             db.execute("DELETE FROM duels WHERE user_id = ?", (user_id,))
             db.execute("DELETE FROM waitlist WHERE user_id = ?", (user_id,))
             db.execute("DELETE FROM variant_ratings WHERE user_id = ?", (user_id,))
@@ -301,13 +316,17 @@ class Accounts:
                 db.execute("DELETE FROM variant_ratings WHERE variant_id IN "
                            "(SELECT id FROM variants WHERE owner_id = ? AND builtin = 0 AND original = 0)", (user_id,))
                 db.execute("DELETE FROM variants WHERE owner_id = ? AND builtin = 0 AND original = 0", (user_id,))
+        self.db.scrub()
 
     # ------------------------------------------------------------ Listen
 
-    def players(self, except_id: int) -> list:
+    def players(self, except_id: int, limit: int = -1) -> list:
+        """Alle anderen Konten, die staerksten zuerst (limit -1: alle). Die Lobby fragt
+        alle paar Sekunden: nur die angezeigten Spalten laden."""
         with self.db.connect() as db:
-            rows = db.execute("SELECT * FROM users WHERE id != ? AND deleted = 0 AND blocked = 0 "
-                              "ORDER BY rating DESC, name_key", (except_id,)).fetchall()
+            rows = db.execute("SELECT id, name, rating, wins, losses, draws, guest, last_seen FROM users "
+                              "WHERE id != ? AND deleted = 0 AND blocked = 0 "
+                              "ORDER BY rating DESC, name_key LIMIT ?", (except_id, limit)).fetchall()
         online_since = time.time() - ONLINE_SECONDS
         return [{**public_user(row), "online": row["last_seen"] >= online_since} for row in rows]
 

@@ -1,4 +1,4 @@
-/* 20 eigene Figurenbilder als SVG (Koordinaten 0..100). Farben kommen aus
+/* 22 eigene Figurenbilder als SVG (Koordinaten 0..100). Farben kommen aus
    common.css: .pc-w / .pc-b, ".detail" sind Linien, ".dot" gefuellte Details. */
 (function () {
   const BASE = '<path d="M22 81h56q3 0 3 3v4q0 3-3 3H22q-3 0-3-3v-4q0-3 3-3z"/>';
@@ -25,11 +25,13 @@
     ['Zauberer', '<path d="M52 5c-5 16-14 41-26 66h48C62 47 58 27 70 14c-6-5-12-8-18-9z"/><path d="M8 74c0-6 19-9 42-9s42 3 42 9-19 15-42 15S8 80 8 74z"/><path class="dot" d="M49 35l4 8 9 1-7 6 2 9-8-5-8 5 2-9-7-6 9-1z"/>'],
     ['Flamme', '<path d="M53 4c3 19 29 30 29 57 0 18-14 31-32 31S18 79 18 61c0-14 8-23 15-30 0 11 4 16 10 17-7-17 0-31 10-44z"/><path class="detail" d="M50 79c-9 0-13-7-12-14 1-7 7-10 10-16 1 9 15 11 15 20 0 6-5 10-13 10z"/>'],
     ['Mond', '<path d="M63 7C37 9 17 27 17 50s20 41 46 43c8 0 15-2 21-5-23-3-39-18-39-38s16-35 39-38c-6-3-13-5-21-5z"/><path d="M73 33l5 10 11 2-8 8 2 11-10-6-10 6 2-11-8-8 11-2z"/>'],
+    ['Rakete', '<path d="M50 3c13 11 19 27 19 46v23H31V49c0-19 6-35 19-46z"/><path d="M31 50L16 68v15l15-8z"/><path d="M69 50l15 18v15l-15-8z"/><path d="M39 72h22l-3 8H42z"/><path d="M43 82h14l-7 15z"/><circle class="dot" cx="50" cy="36" r="7"/><path class="detail" d="M50 72V52"/>'],
+    ['Galaxie', '<g transform="rotate(-28 50 50)"><ellipse cx="50" cy="50" rx="46" ry="24"/><path class="detail" d="M50 50c9-5 19 0 18 8M50 50c-9 5-19 0-18-8M58 41c16-3 30 5 30 14M42 59c-16 3-30-5-30-14"/><ellipse class="dot" cx="50" cy="50" rx="7" ry="5"/></g><circle cx="16" cy="18" r="3"/><circle cx="84" cy="84" r="3"/><circle cx="86" cy="22" r="2"/><circle cx="14" cy="80" r="2"/>'],
   ];
 
   window.PIECE_NAMES = PIECES.map(p => p[0]);
 
-  // image: 0..19, color: 'w' | 'b'. Die Inhalte sind fest eingebaut (keine
+  // image: 0..21, color: 'w' | 'b'. Die Inhalte sind fest eingebaut (keine
   // Nutzerdaten), deshalb ist die Verwendung mit innerHTML unbedenklich.
   window.pieceSVG = function (image, color) {
     const entry = PIECES[image] || PIECES[0];

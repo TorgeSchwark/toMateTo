@@ -15,7 +15,8 @@ Umgebungsvariablen (alle optional):
   TOMATETO_PONDER=1          vorausrechnen, solange ein Mensch nachdenkt
   TOMATETO_PONDER_THREADS    so viele Kerne dafuer (Kerne - 1)
   TOMATETO_PONDER_SECONDS    hoechstens so lange je Stellung (120)
-  TOMATETO_IDLE_TRAINING=1   in der uebrigen Zeit eigene Spiele trainieren
+  TOMATETO_IDLE_TRAINING=1   in der uebrigen Zeit eigene Spiele trainieren (nie von allein; sonst extern: game_pipeline.py)
+  TOMATETO_COMPUTE           local | remote_first | remote_only: wer Zuege fuer eigene Spiele rechnet (siehe worker/README.md)
   TOMATETO_TRAINING_ALLOWED=0  auf diesem Rechner nie trainieren, auch nicht ueber die Admin-Seite
   TOMATETO_TRAINING_THREADS  Threads des Trainings (alle Kerne, niedrigste Prioritaet)
   TOMATETO_TRAINING_ROUNDS   Runden je Spiel (30)
@@ -30,6 +31,9 @@ Umgebungsvariablen (alle optional):
                              http wird auf https umgeleitet)
                              wer direkt aus dem Netz kommt, kann damit nichts vortaeuschen
   TOMATETO_DONATE_URL        PayPal-Link, solange auf der Admin-Seite keiner steht
+  TOMATETO_PREVIEW=1         Vorschau neben der echten Seite: jede Anfrage braucht erst das Vorschau-Passwort
+                             (preview_gate.py); die Pruefsumme steht in TOMATETO_PREVIEW_PASSWORD_HASH
+                             (python3 preview_password.py), ohne sie bleibt alles gesperrt
 """
 
 from __future__ import annotations
@@ -43,6 +47,7 @@ import hashlib
 import hmac
 import json
 import os
+import random
 import re
 import signal
 import socket
@@ -56,6 +61,7 @@ from urllib.parse import parse_qs, urlsplit
 
 import config
 import deploy_site
+import preview_gate
 import releases
 import system_info
 import variants
@@ -78,8 +84,15 @@ from movegen import Movegen, MovegenError, MovegenUnavailable
 from ratings import VOTE_AGE_SECONDS, Ratings, rules_text
 from site_settings import SiteSettings
 from stats import Usage, statistics, usage_report
+from profiles import Profiles
+from puzzles import LEVEL_NAMES, Puzzles
+from puzzle_rush import Rush
+from contrib import Contrib
+from remote_workers import WorkerHub
+from engine_levels import EngineRatings
+from social import Social
 from storage import Storage
-from variant_engine import DEFAULT_LEVEL, VariantEngine
+from variant_engine import DEFAULT_LEVEL, NO_COMPUTE, NoCompute, VariantEngine
 from variant_engine_games import VariantEngineGames
 from about import About
 from tournament import Tournament
@@ -94,9 +107,11 @@ CONTENT_TYPES = {".html": "text/html; charset=utf-8", ".css": "text/css; charset
                  ".js": "text/javascript; charset=utf-8"}
 PAGES = {"/": "home.html", "/index.html": "home.html", "/chess": "index.html", "/play": "variants.html",
          "/variants": "variants.html", "/editor": "editor.html",
-         "/lobby": "lobby.html", "/match": "match.html", "/account": "account.html", "/computer": "computer.html",
+         "/lobby": "lobby.html", "/match": "match.html", "/account": "account.html", "/computer": "variants.html", "/local": "variants.html",
          "/top": "top.html", "/info": "info.html", "/about": "about.html", "/impressum": "legal.html",
-         "/datenschutz": "legal.html", "/duels": "duels.html", "/analyse": "analysis.html"}
+         "/datenschutz": "legal.html", "/duels": "duels.html", "/analyse": "analysis.html",
+         "/profile": "profile.html", "/friends": "friends.html", "/puzzles": "puzzles.html", "/rush": "rush.html", "/contribute": "contribute.html",
+         "/puzzle-feedback": "puzzle_feedback.html"}
 STATIC_FILES = {"common.css", "site.css", "site.js", "pieces.js", "pieceinfo.js", "board.js",
                 "lang-en.js", "i18n.js", "levy.js", "review.js", "info.js", "engine-view.js", "waitlist.js"}
 # Rechte, die der Betreiber einzelnen Konten gibt: Spalte -> Meldung ohne Recht
@@ -126,6 +141,50 @@ def env_int(name: str, default: int) -> int:
         return int(os.environ.get(name, default))
     except ValueError:
         sys.exit(f"{name} muss eine ganze Zahl sein.")
+
+
+_static: dict = {}  # Pfad -> (Stand der Datei, Inhalt, gepackt, Kennzeichen)
+
+
+def static_file(path: Path) -> tuple:
+    """Eine Seite oder ein Skript aus dem Speicher; neu gelesen und gepackt wird nur,
+    wenn sich die Datei geaendert hat."""
+    stat = os.stat(path)
+    stamp = (stat.st_mtime_ns, stat.st_size)
+    entry = _static.get(path)
+    if entry is None or entry[0] != stamp:
+        body = path.read_bytes()
+        entry = _static[path] = (stamp, body, gzip.compress(body, 9), hashlib.sha256(body).hexdigest()[:20])
+    return entry
+
+
+_versioned_pages: dict = {}  # (Kennzeichen der Seite, Kennzeichen der Dateien) -> (Inhalt, gepackt, Kennzeichen)
+_ASSET_REF = re.compile(rb'/static/([A-Za-z0-9_.-]+\.(?:js|css))(?=["\'])')
+
+
+def versioned_page(body: bytes, mark: str) -> tuple:
+    """Die Seite mit Versionsnummer an jedem Skript und Stil (/static/x.css?v=...).
+    Vor einem Cloudflare-Zwischenspeicher und dem Browser gilt so nach jedem Update
+    sofort die neue Datei, ohne dass jemand etwas leeren muss."""
+    marks = {}
+    for match in _ASSET_REF.finditer(body):
+        name = match.group(1).decode()
+        if name != "config.js" and name not in marks:
+            try:
+                marks[name] = static_file(config.STATIC_DIR / name)[3]
+            except OSError:
+                pass
+    key = (mark, tuple(sorted(marks.items())))
+    entry = _versioned_pages.get(key)
+    if entry is None:
+        def add(match):
+            name = match.group(1).decode()
+            return match.group(0) + (b"?v=" + marks[name].encode() if name in marks else b"")
+        text = _ASSET_REF.sub(add, body)
+        if len(_versioned_pages) > 200:
+            _versioned_pages.clear()
+        entry = _versioned_pages[key] = (text, gzip.compress(text, 9), hashlib.sha256(text).hexdigest()[:20])
+    return entry
 
 
 class RateLimiter:
@@ -175,8 +234,11 @@ def background_defaults() -> dict:
     (TOMATETO_PONDER, TOMATETO_IDLE_TRAINING), sonst wenn die Maschine genug
     Kerne und RAM hat."""
     automatic = "1" if (os.cpu_count() or 2) >= 4 and total_memory() >= 3_000_000_000 else "0"
+    mode = os.environ.get("TOMATETO_COMPUTE", "local")
+    # Training startet nie von allein: Die Pipeline laeuft extern (game_pipeline.py auf dem Laptop)
     return {"pondering": os.environ.get("TOMATETO_PONDER", automatic) == "1",
-            "idle_training": os.environ.get("TOMATETO_IDLE_TRAINING", automatic) == "1"}
+            "idle_training": os.environ.get("TOMATETO_IDLE_TRAINING", "0") == "1",
+            "compute_mode": mode if mode in ("local", "remote_first", "remote_only") else "local"}
 
 
 def make_brain(runtime: Path, database: Database, pool: EnginePool, movegen: Movegen, log) -> Brain:
@@ -199,6 +261,7 @@ def make_brain(runtime: Path, database: Database, pool: EnginePool, movegen: Mov
 
 class App:
     draining = False  # True: diese Version beendet nur noch laufende Anfragen
+    preview = None    # PreviewGate, wenn TOMATETO_PREVIEW=1 (Vorschau mit Passwort)
 
     def __init__(self, runtime: Path, max_searches: int, log):
         self._active = 0
@@ -228,15 +291,26 @@ class App:
                                claim_after=env_int("TOMATETO_CLAIM_AFTER_SECONDS", CLAIM_AFTER_SECONDS),
                                max_live=env_int("TOMATETO_MAX_MATCHES", MAX_LIVE_MATCHES),
                                per_player=env_int("TOMATETO_MATCHES_PER_PLAYER", LIVE_PER_PLAYER))
+        self.social = Social(database, self.storage, self.matches)
+        self.profiles = Profiles(database, runtime / "data")
+        self.puzzles = Puzzles(database, self.movegen, Path(os.environ.get("TOMATETO_PUZZLES_DIR") or Path(__file__).resolve().parent / "puzzles"))
+        self.rush = Rush(database, self.puzzles)
+        self.contrib = Contrib(database, self.puzzles, self.movegen)
+        self.contrib_limit = RateLimiter(120, 600)
         self.engine_games = EngineGames(
             database, self.movegen, self.pool,
             max_games=env_int("TOMATETO_MAX_ENGINE_GAMES", MAX_ENGINE_GAMES),
             idle_seconds=env_int("TOMATETO_ENGINE_IDLE_SECONDS", IDLE_SECONDS))
+        self.workers = WorkerHub(database, config.REPO_DIR, log)
         self.variant_engine = VariantEngine(runtime)
+        self.variant_engine.remote = self.workers
         self.variant_engine.max_sessions = env_int("TOMATETO_MAX_ENGINE_GAMES", MAX_ENGINE_GAMES)
         self.variant_games = VariantEngineGames(self.engine_games, self.storage, self.variant_engine)
         self.engine_games.waitlist = self.variant_games.waitlist = self.waitlist
+        self.engine_ratings = EngineRatings(database)
+        self.engine_games.ratings = self.variant_games.ratings = self.engine_ratings
         self.analyst = ChessAnalyst(runtime)
+        self.engine_games.analyst = self.analyst
         self.duels = Duels(database, self.movegen, self.pool, self.analyst, self.variant_engine, self.storage)
         self.analysis = Analysis(database, self.movegen, self.pool, self.analyst, self.variant_engine, self.duels)
         self.ratings = Ratings(database, vote_age=env_int("TOMATETO_VOTE_AGE_SECONDS", VOTE_AGE_SECONDS),
@@ -257,6 +331,7 @@ class App:
         self.admin_password = os.environ.get("TOMATETO_ADMIN_PASSWORD", "")
         self.secure_cookies = os.environ.get("TOMATETO_SECURE_COOKIES") == "1"
         self.trust_proxy = os.environ.get("TOMATETO_TRUST_PROXY") == "1"
+        self.preview = preview_gate.PreviewGate.from_env(os.environ)
 
         self.register_limit = RateLimiter(env_int("TOMATETO_REGISTER_LIMIT", 10), 3600)
         self.guest_limit = RateLimiter(env_int("TOMATETO_GUEST_LIMIT", 20), 3600)
@@ -265,6 +340,10 @@ class App:
         self.login_by_client = RateLimiter(30, 300)  # nur Fehlversuche
         self.login_by_name = RateLimiter(8, 300)
         self.action_limit = RateLimiter(30, 600)     # Einladungen, neue Spiele
+        self.puzzle_limit = RateLimiter(600, 600)    # Raetselzuege
+        self.chat_limit = RateLimiter(40, 60)        # Nachrichten
+        self.worker_limit = RateLimiter(10, 3600)    # neue Worker je Adresse
+        self.friend_limit = RateLimiter(30, 600)     # Freundschaftsanfragen
         self.engine_limit = RateLimiter(40, 600)     # neue Engine-Partien
         self.vote_limit = RateLimiter(60, 600)       # Bewertungen
         self.check_limit = RateLimiter(240, 600)     # Aufbau pruefen im Editor
@@ -287,6 +366,7 @@ class App:
         live = self.settings.stored("max_matches")
         if live is not None:
             self.matches.max_live = live
+        self.variant_engine.compute = self.settings.get("compute_mode")
         if self.brain.trainer:
             self.brain.trainer.enabled = bool(self.settings.get("idle_training"))
         pondering = False
@@ -388,7 +468,8 @@ class App:
         result = {"user": None, "engine_games": self.engine_games.slots(), "invites": 0, "my_turn": 0,
                   "donate_url": self.donate_url(), "engine": self.pool.ready_info(), "top_list": True,
                   "levy": self.levy_enabled(), "registration_open": self.settings.get("registration_open"),
-                  "notice": self.settings.get("notice")}
+                  "notice": self.settings.get("notice"),
+                  "compute_paused": self.settings.get("compute_mode") == "remote_only" and self.workers.capacity("vplay") <= 0}
         self.usage.ping(request.client, bool(user))
         if time.time() - self._guests_cleaned > 600:
             self._guests_cleaned = time.time()
@@ -398,6 +479,9 @@ class App:
             result["user"] = public_user(user)
             result["features"] = {"duels": bool(user["can_duel"]), "analysis": bool(user["can_analyse"])}
             result.update(self.matches.counts(user["id"]))
+            result.update(self.social.counts(user["id"]))
+            result["invite"] = self.matches.newest_invite(user["id"])
+            result["theme"] = self.profiles.theme(user["id"])
             result["running_game"] = self.engine_games.running_for(user["id"])
         return result
 
@@ -484,6 +568,7 @@ class App:
                 self.login_by_name.record(key)
                 raise ApiError(403, "Das Passwort ist falsch.")
             self.accounts.delete(request.user["id"], delete_games)
+        self.profiles.delete(request.user["id"])
         request.set_cookie("", 0, self.secure_cookies)
         return {"ok": True}
 
@@ -567,14 +652,168 @@ class App:
 
     def variant_state(self, request) -> dict:
         definition = self.get_variant(request)["definition"]
+        # Lokal spielen mit 960: dieselbe Zahl ergibt immer dieselbe gemischte Aufstellung
+        seed = request.body.get("chess960")
+        mixed = type(seed) is int and 0 <= seed < 2 ** 31
+        if mixed:
+            definition = variants.chess960(definition, self.movegen, random.Random(seed))
         state = self.movegen.variant_state(variants.to_protocol(definition), request.body.get("moves", []))
         state.pop("ok", None)
+        if mixed:
+            state["definition"] = definition
         return state
 
     # ------------------------------------------------------------ Mensch gegen Mensch
 
     def players(self, request) -> dict:
-        return {"players": self.accounts.players(request.user["id"])}
+        wanted = request.query.get("q", "").strip().casefold()[:30]
+        found = self.accounts.players(request.user["id"], -1 if wanted else 1000)
+        if wanted:
+            found = [p for p in found if wanted in p["name"].casefold()]
+        return {"players": found[:1000]}
+
+    # ------------------------------------------------------------ Freunde, Nachrichten, Spielsuche
+
+    def _full_profile(self, view: dict) -> dict:
+        view["puzzle"] = self.puzzles.player(view["id"])
+        view["rush"] = self.rush.stats(view["id"])
+        view["stats"] = self.profiles.stats(view["id"])
+        return view
+
+    def profile_view(self, request) -> dict:
+        return self._full_profile(self.profiles.view(request.user, int(request.groups[0])))
+
+    def profile_update(self, request) -> dict:
+        self.action_limit.use(("profile", request.user["id"]), "Zu viele Änderungen – bitte kurz warten.")
+        return self._full_profile(self.profiles.update(request.user, request.body))
+
+    def puzzle_games(self, request) -> dict:
+        user = request.user
+        return {"games": self.puzzles.games(), "player": self.puzzles.player(user["id"]) if user else None,
+                "top": self.puzzles.top(20), "levels": self.puzzles.levels(), "level_names": LEVEL_NAMES}
+
+    # ------------------------------------------------------------ Mithelfen (Hilfsprogramm)
+
+    def contrib_pair(self, request) -> dict:
+        self.contrib_limit.use(("pair", request.client), "Zu viele Anfragen – bitte kurz warten.")
+        return self.contrib.pair_start(request.body.get("name"))
+
+    def contrib_poll(self, request) -> dict:
+        self.contrib_limit.use(("poll", request.client), "Zu viele Anfragen – bitte kurz warten.")
+        return self.contrib.pair_poll(request.body.get("secret"))
+
+    def contrib_approve(self, request) -> dict:
+        self.contrib_limit.use(("approve", request.user["id"]), "Zu viele Versuche – bitte kurz warten.")
+        return self.contrib.pair_approve(request.user, request.body.get("code"))
+
+    def contrib_mine(self, request) -> dict:
+        return {**self.contrib.mine(request.user), "leaders": self.contrib.leaders()}
+
+    def contrib_revoke(self, request) -> dict:
+        self.contrib.revoke(request.user, int(request.groups[0]))
+        return {"ok": True}
+
+    def contrib_leaders(self, request) -> dict:
+        return {"leaders": self.contrib.leaders()}
+
+    def contrib_games(self, request) -> dict:
+        key = self.contrib.key(request.contrib_key)
+        self.contrib_limit.use(("key", key["id"]), "Zu viele Anfragen – bitte kurz warten.")
+        return self.contrib.games(key)
+
+    def contrib_challenge(self, request) -> dict:
+        key = self.contrib.key(request.contrib_key)
+        self.contrib_limit.use(("key", key["id"]), "Zu viele Anfragen – bitte kurz warten.")
+        return self.contrib.challenge(key)
+
+    def contrib_challenge_answer(self, request) -> dict:
+        key = self.contrib.key(request.contrib_key)
+        self.contrib_limit.use(("key", key["id"]), "Zu viele Anfragen – bitte kurz warten.")
+        return self.contrib.challenge_answer(key, request.body.get("id"), request.body.get("moves"))
+
+    def contrib_puzzles(self, request) -> dict:
+        key = self.contrib.key(request.contrib_key)
+        self.contrib_limit.use(("key", key["id"]), "Zu viele Anfragen – bitte kurz warten.")
+        return self.contrib.submit_puzzles(key, request.body.get("game"), request.body.get("puzzles"))
+
+    def rush_overview(self, request) -> dict:
+        return self.rush.overview(request.user)
+
+    def rush_top(self, request) -> dict:
+        query = request.query
+        return {"rows": self.rush.top(query.get("game") or None, query.get("mode", "rush3"), query.get("period", "all"))}
+
+    def rush_start(self, request) -> dict:
+        self.puzzle_limit.use(("puzzle", request.user["id"]), "Zu viele Rätsel – bitte kurz warten.")
+        return self.rush.start(request.user, request.body.get("game"), request.body.get("mode"))
+
+    def rush_view(self, request) -> dict:
+        return self.rush.view(request.user, int(request.groups[0]))
+
+    def rush_action(self, request) -> dict:
+        self.puzzle_limit.use(("puzzle", request.user["id"]), "Zu viele Rätsel – bitte kurz warten.")
+        run_id, action = int(request.groups[0]), request.groups[1]
+        if action == "move":
+            return self.rush.move(request.user, run_id, request.body.get("move"))
+        if action == "skip":
+            return self.rush.skip(request.user, run_id)
+        return self.rush.finish(request.user, run_id)
+
+    def puzzle_at(self, request) -> dict:
+        return self.puzzles.at(request.user, int(request.groups[0]), int(request.groups[1]))
+
+    def puzzle_next(self, request) -> dict:
+        self.puzzle_limit.use(("puzzle", request.user["id"]), "Zu viele Rätsel – bitte kurz warten.")
+        return self.puzzles.next(request.user, request.body.get("game"), request.body.get("level"))
+
+    def puzzle_view(self, request) -> dict:
+        return self.puzzles.view(request.user, int(request.groups[0]))
+
+    def puzzle_explore(self, request) -> dict:
+        self.analysis_limit.use(request.user["id"], "Zu viele Analysen – bitte kurz warten.")
+        spot = self.puzzles.explore(request.user, int(request.groups[0]), request.body.get("step"),
+                                    request.body.get("line"))
+        return self.analysis.explore(request.user, spot)
+
+    def puzzle_action(self, request) -> dict:
+        self.puzzle_limit.use(("puzzle", request.user["id"]), "Zu viele Rätsel – bitte kurz warten.")
+        puzzle_id, action = int(request.groups[0]), request.groups[1]
+        if action == "move":
+            return self.puzzles.move(request.user, puzzle_id, request.body.get("move"))
+        if action == "hint":
+            return self.puzzles.hint(request.user, puzzle_id)
+        return self.puzzles.give_up(request.user, puzzle_id)
+
+    def friends(self, request) -> dict:
+        return self.social.friends(request.user)
+
+    def friend_request(self, request) -> dict:
+        self.friend_limit.use(("friend", request.user["id"]), "Zu viele Anfragen – bitte kurz warten.")
+        return self.social.request_friend(request.user, request.body.get("to"))
+
+    def friend_answer(self, request) -> dict:
+        return self.social.answer_friend(request.user, int(request.groups[0]), request.groups[1])
+
+    def messages(self, request) -> dict:
+        return {"conversations": self.social.conversations(request.user)}
+
+    def message_thread(self, request) -> dict:
+        try:
+            after = int(request.query.get("after", "0"))
+        except ValueError:
+            after = 0
+        return self.social.thread(request.user, int(request.groups[0]), after)
+
+    def message_send(self, request) -> dict:
+        self.chat_limit.use(("chat", request.user["id"]), "Du schreibst zu schnell – bitte kurz warten.")
+        return self.social.send(request.user, int(request.groups[0]), request.body.get("body"))
+
+    def seek(self, request) -> dict:
+        self.action_limit.check(("seek", request.user["id"]), "Zu viele Suchen – bitte kurz warten.")
+        return self.social.seek(request.user, request.body.get("variant_id"))
+
+    def seek_stop(self, request) -> dict:
+        return self.social.stop_seek(request.user)
 
     def overview(self, request) -> dict:
         return self.matches.overview(request.user)
@@ -582,7 +821,9 @@ class App:
     def invite(self, request) -> dict:
         self.action_limit.use(("invite", request.user["id"]), "Zu viele Einladungen – bitte kurz warten.")
         body = request.body
-        return self.matches.invite(request.user, body.get("to"), body.get("variant_id"), body.get("color", "r"))
+        return self.matches.invite(request.user, body.get("to"), body.get("variant_id"), body.get("color", "r"),
+                                   body.get("slow", False), body.get("friendly", False),
+                                   body.get("chess960", False), body.get("blind", False))
 
     def answer_invite(self, request) -> dict:
         return self.matches.answer(request.user, int(request.groups[0]), request.groups[1])
@@ -605,7 +846,65 @@ class App:
 
     def engine_create(self, request) -> dict:
         self.engine_limit.use(request.user["id"], "Zu viele neue Partien – bitte kurz warten.")
-        return self.engine_games.create(request.user, request.body.get("color", "w"))
+        return self.engine_games.create(request.user, request.body.get("color", "w"), request.body.get("level", "l8"),
+                                        request.body.get("chess960") is True)
+
+    # ---- Fremde Rechner als Worker (remote_workers.py)
+
+    def worker_register(self, request) -> dict:
+        self.worker_limit.use(request.client, "Zu viele Anmeldungen – bitte später noch einmal.")
+        body = request.body
+        return {**self.workers.register(body.get("name"), body.get("threads")), "code": self.workers.code()}
+
+    def worker_poll(self, request) -> dict:
+        body = request.body
+        return self.workers.poll(request.worker_token, body.get("slots"), body.get("code"), body.get("kinds"),
+                                 body.get("busy", 0))
+
+    def worker_result(self, request) -> dict:
+        body = request.body
+        return self.workers.result(request.worker_token, body.get("id"), body.get("ok"), body.get("result"), body.get("error"))
+
+    def admin_workers(self, request) -> dict:
+        return {"workers": self.workers.listing(), "enabled": self.workers.enabled, "code": self.workers.code()}
+
+    def admin_worker_action(self, request) -> dict:
+        worker_id, action = int(request.groups[0]), request.groups[1]
+        if action == "delete":
+            self.workers.delete(worker_id)
+        else:
+            self.workers.approve(worker_id, action == "approve")
+        return {"workers": self.workers.listing()}
+
+    def engine_levels(self, request) -> dict:
+        """Die Stufen der Computergegner mit ihrer aktuellen Elo."""
+        return {"chess": self.engine_ratings.table("chess"), "variant": self.engine_ratings.table("variant")}
+
+    def leaderboard(self, request) -> dict:
+        """Bestenlisten: Spieler (Elo), Siege je Spiel, Computerstufen, Raetsel."""
+        kind = request.query.get("kind", "players")
+        game = request.query.get("game", "")[:60]
+        if kind == "engines":
+            return {"kind": kind, "rows": [{"name": f"{r['name']} (Schach)" if k == "chess" else r["name"], "rating": r["elo"],
+                                             "games": r["games"]}
+                                            for k in ("variant", "chess") for r in self.engine_ratings.table(k)]}
+        if kind == "puzzles":
+            return {"kind": kind, "rows": self.puzzles.top(50)}
+        with self.storage.db.connect() as db:
+            if kind == "wins":
+                rows = db.execute(
+                    "SELECT u.id, u.name, COUNT(*) AS wins FROM matches m JOIN users u ON u.id = "
+                    "CASE m.winner WHEN 'w' THEN m.white_id ELSE m.black_id END "
+                    "WHERE m.status = 'finished' AND m.winner IN ('w','b') AND u.deleted = 0 AND u.blocked = 0 "
+                    "AND u.guest = 0 AND m.game_name = ? GROUP BY u.id ORDER BY wins DESC, u.id LIMIT 50", (game,)).fetchall()
+                names = [r["game_name"] for r in db.execute(
+                    "SELECT DISTINCT game_name FROM matches WHERE status = 'finished' ORDER BY game_name")]
+                return {"kind": kind, "game": game, "games": names,
+                        "rows": [{"id": r["id"], "name": r["name"], "wins": r["wins"]} for r in rows]}
+            rows = db.execute(
+                "SELECT id, name, rating, wins, losses, draws FROM users WHERE deleted = 0 AND blocked = 0 AND guest = 0 "
+                "AND wins + losses + draws > 0 ORDER BY rating DESC, id LIMIT 50").fetchall()
+        return {"kind": "players", "rows": [dict(r) for r in rows]}
 
     def engine_action(self, request) -> dict:
         game_id, action = int(request.groups[0]), request.groups[1]
@@ -638,7 +937,7 @@ class App:
         self.engine_limit.use(request.user["id"], "Zu viele neue Partien – bitte kurz warten.")
         body = request.body
         return self.variant_games.create(request.user, body.get("variant_id"), body.get("color", "w"),
-                                         body.get("level", DEFAULT_LEVEL))
+                                         body.get("level", DEFAULT_LEVEL), body.get("chess960") is True)
 
     def variant_engine_action(self, request) -> dict:
         game_id, action = int(request.groups[0]), request.groups[1]
@@ -708,6 +1007,19 @@ class App:
                     found.add(row["id"])
         return found
 
+    def is_original(self, name: str) -> bool:
+        """Turniere, Raetsel und Co. gibt es nur fuer Original-Spiele: Standardschach und was der Betreiber freigibt."""
+        with self.storage.db.connect() as db:
+            return db.execute("SELECT 1 FROM variants WHERE name = ? AND (builtin = 1 OR original = 1)", (name,)).fetchone() is not None
+
+    def admin_original(self, request) -> dict:
+        variant_id, flag = int(request.groups[0]), request.groups[1] == "set"
+        with self.storage.db.transaction() as db:
+            changed = db.execute("UPDATE variants SET original = ? WHERE id = ? AND builtin = 0", (1 if flag else 0, variant_id)).rowcount
+        if not changed:
+            raise ApiError(404, "not found")
+        return {"id": variant_id, "original": flag}
+
     def tournament_index(self, request) -> dict:
         chosen = self.tournament_for(request.query.get("t", ""))
         if chosen is None:
@@ -717,7 +1029,7 @@ class App:
         for name in names:
             tournament = self.tournament_for(name)
             index = tournament.index() if tournament else {}
-            if index.get("ready"):
+            if index.get("ready") and (not name or self.is_original(index.get("title", name))):
                 others.append({"id": name, "title": index.get("title", name)})
         index = chosen.index()
         return {**index, "tournaments": others} if index.get("ready") else index
@@ -929,6 +1241,37 @@ ROUTES = [(method, re.compile(pattern), name, access) for method, pattern, name,
 
     ("GET", r"/api/players", "players", "user"),
     ("GET", r"/api/overview", "overview", "user"),
+    ("GET", r"/api/profile/(\d{1,9})", "profile_view", "public"),
+    ("POST", r"/api/profile", "profile_update", "user"),
+    ("POST", r"/api/contrib/pair", "contrib_pair", "public"),
+    ("POST", r"/api/contrib/pair/poll", "contrib_poll", "public"),
+    ("POST", r"/api/contrib/pair/approve", "contrib_approve", "user"),
+    ("GET", r"/api/contrib/mine", "contrib_mine", "user"),
+    ("POST", r"/api/contrib/keys/(\d{1,9})/revoke", "contrib_revoke", "user"),
+    ("GET", r"/api/contrib/leaders", "contrib_leaders", "public"),
+    ("GET", r"/api/contrib/games", "contrib_games", "public"),
+    ("GET", r"/api/contrib/challenge", "contrib_challenge", "public"),
+    ("POST", r"/api/contrib/challenge", "contrib_challenge_answer", "public"),
+    ("POST", r"/api/contrib/puzzles", "contrib_puzzles", "public"),
+    ("GET", r"/api/rush", "rush_overview", "public"),
+    ("GET", r"/api/rush/top", "rush_top", "public"),
+    ("POST", r"/api/rush/start", "rush_start", "user"),
+    ("GET", r"/api/rush/(\d{1,9})", "rush_view", "user"),
+    ("POST", r"/api/rush/(\d{1,9})/(move|skip|finish)", "rush_action", "user"),
+    ("GET", r"/api/puzzles", "puzzle_games", "public"),
+    ("POST", r"/api/puzzles/next", "puzzle_next", "user"),
+    ("GET", r"/api/puzzles/(\d{1,9})/at/(\d{1,3})", "puzzle_at", "user"),
+    ("GET", r"/api/puzzles/(\d{1,9})", "puzzle_view", "user"),
+    ("POST", r"/api/puzzles/(\d{1,9})/(move|hint|giveup)", "puzzle_action", "user"),
+    ("POST", r"/api/puzzles/(\d{1,9})/explore", "puzzle_explore", "user"),
+    ("GET", r"/api/friends", "friends", "user"),
+    ("POST", r"/api/friends", "friend_request", "user"),
+    ("POST", r"/api/friends/(\d{1,9})/(accept|decline|cancel|remove)", "friend_answer", "user"),
+    ("GET", r"/api/messages", "messages", "user"),
+    ("GET", r"/api/messages/(\d{1,9})", "message_thread", "user"),
+    ("POST", r"/api/messages/(\d{1,9})", "message_send", "user"),
+    ("POST", r"/api/seek", "seek", "user"),
+    ("POST", r"/api/seek/stop", "seek_stop", "user"),
     ("POST", r"/api/invites", "invite", "user"),
     ("POST", r"/api/invites/(\d{1,9})/(accept|decline|cancel)", "answer_invite", "user"),
     ("GET", r"/api/matches/(\d{1,9})", "match_view", "user"),
@@ -936,6 +1279,14 @@ ROUTES = [(method, re.compile(pattern), name, access) for method, pattern, name,
     ("POST", r"/api/matches/(\d{1,9})/move", "match_move", "user"),
     ("POST", r"/api/matches/(\d{1,9})/(resign|abort|claim|draw)", "match_action", "user"),
 
+    ("GET", r"/api/engine-levels", "engine_levels", "public"),
+    ("GET", r"/api/leaderboard", "leaderboard", "public"),
+    ("POST", r"/api/worker/register", "worker_register", "public"),
+    ("POST", r"/api/worker/poll", "worker_poll", "public"),
+    ("POST", r"/api/worker/result", "worker_result", "public"),
+    ("POST", r"/api/admin/variants/(\d{1,9})/original/(set|clear)", "admin_original", "admin"),
+    ("GET", r"/api/admin/workers", "admin_workers", "admin"),
+    ("POST", r"/api/admin/workers/(\d{1,9})/(approve|revoke|delete)", "admin_worker_action", "admin"),
     ("GET", r"/api/engine-game", "engine_current", "user"),
     ("POST", r"/api/engine-game", "engine_create", "user"),
     ("POST", r"/api/engine-game/(\d{1,9})/(move|think|undo|resign)", "engine_action", "user"),
@@ -991,6 +1342,8 @@ class Request:
         self.body: dict = {}
         self.headers: dict = {}
         self.https = False  # ueber den Tunnel verschluesselt gekommen
+        self.worker_token = ""
+        self.contrib_key = ""
 
     def set_cookie(self, token: str, max_age: int, secure: bool) -> None:
         self.headers["Set-Cookie"] = (f"{COOKIE}={token}; Path=/; HttpOnly; SameSite=Lax; Max-Age={max_age}"
@@ -1014,8 +1367,9 @@ def make_handler(app: App):
             if app.draining:  # diese Version geht: Verbindung nicht behalten
                 self.close_connection = True
             self.send_response(status)
-            self.send_header("Content-Type", content_type)
-            self.send_header("Content-Length", str(len(body)))
+            if status != HTTPStatus.NOT_MODIFIED:  # 304 hat keinen Inhalt
+                self.send_header("Content-Type", content_type)
+                self.send_header("Content-Length", str(len(body)))
             if not (extra and "Cache-Control" in extra):
                 self.send_header("Cache-Control", "no-store")
             self.send_header("X-Content-Type-Options", "nosniff")
@@ -1023,6 +1377,8 @@ def make_handler(app: App):
             if self._forwarded_scheme() == "https":
                 self.send_header("Strict-Transport-Security", HSTS)
             self.send_header("Referrer-Policy", "no-referrer")
+            if app.preview is not None:  # eine Vorschau gehoert in keine Suchmaschine
+                self.send_header("X-Robots-Tag", "noindex, nofollow, noarchive")
             self.send_header("Content-Security-Policy",
                              "default-src 'self'; script-src 'self' 'unsafe-inline'; "
                              "style-src 'self' 'unsafe-inline'; img-src 'self' data:")
@@ -1041,11 +1397,24 @@ def make_handler(app: App):
         def _file(self, name: str) -> None:
             path = config.STATIC_DIR / name  # name stammt immer aus einer festen Liste
             try:
-                body = path.read_bytes()
+                _, body, packed, mark = static_file(path)
             except OSError:
                 self._json({"error": "not found"}, 404)
                 return
-            self._send(200, CONTENT_TYPES[path.suffix], body)
+            if path.suffix == ".html":
+                body, packed, mark = versioned_page(body, mark)
+            # "no-cache": der Browser behaelt die Datei, fragt aber jedes Mal nach, ob
+            # sie noch stimmt. Unveraendert kommt nur "304" zurueck, nach einem Update
+            # gibt es nie eine alte Datei.
+            zipped = "gzip" in self.headers.get("Accept-Encoding", "")
+            etag = f'"{mark}-gz"' if zipped else f'"{mark}"'
+            headers = {"Cache-Control": "no-cache", "ETag": etag, "Vary": "Accept-Encoding"}
+            if etag in self.headers.get("If-None-Match", ""):
+                self._send(HTTPStatus.NOT_MODIFIED, "", b"", headers)
+            elif zipped:
+                self._send(200, CONTENT_TYPES[path.suffix], packed, {**headers, "Content-Encoding": "gzip"})
+            else:
+                self._send(200, CONTENT_TYPES[path.suffix], body, headers)
 
         def _tournament_game(self, text: str) -> None:
             """Eine Turnierpartie: fertig gepackt, der Server rechnet nichts."""
@@ -1136,6 +1505,10 @@ def make_handler(app: App):
                     return forwarded
             return self.client_address[0]
 
+        def _preview_ok(self) -> bool:
+            """Vorschau: ohne Anmeldung gibt es nur das Passwortformular (preview_gate.py)."""
+            return app.preview is None or preview_gate.allow(self, app.preview)
+
         def _token(self) -> str:
             for part in self.headers.get("Cookie", "").split(";"):
                 name, _, value = part.strip().partition("=")
@@ -1154,6 +1527,8 @@ def make_handler(app: App):
                 return
             request = Request(self._client(), self._token(), query, match.groups())
             request.https = self._forwarded_scheme() == "https"
+            request.worker_token = self.headers.get("X-Worker-Token", "")[:80]
+            request.contrib_key = self.headers.get("X-Contrib-Key", "")[:80]
             if access == "admin":
                 if method == "POST":
                     self.close_connection = True  # falls der Rumpf nicht gelesen wird
@@ -1187,9 +1562,9 @@ def make_handler(app: App):
                 self._json({"error": str(error)}, 400)
             except EngineError as error:
                 # ins Protokoll: ein abgestuerztes Engine-Programm sah man sonst nur im Browser
-                if not isinstance(error, EngineBusy):
+                if not isinstance(error, (EngineBusy, NoCompute)):
                     print(f"engine error on {method} {path}: {error}", file=sys.stderr, flush=True)
-                self._json({"error": str(error)}, 503)
+                self._json({"error": str(error), **({"code": "no_compute"} if isinstance(error, NoCompute) else {})}, 503)
             except MovegenUnavailable as error:
                 print(f"movegen: {error}", file=sys.stderr, flush=True)
                 self._json({"error": "Der Zuggenerator ist nicht verfügbar."}, 500)
@@ -1204,18 +1579,30 @@ def make_handler(app: App):
 
         def do_HEAD(self):
             with app.request_running():
-                if not self._redirected_to_https():
+                if not self._redirected_to_https() and self._preview_ok():
                     self._head()
 
         def do_GET(self):
             with app.request_running():
-                if not self._redirected_to_https():
+                if not self._redirected_to_https() and self._preview_ok():
                     self._get()
 
         def do_POST(self):
             with app.request_running():
-                if not self._redirected_to_https():
+                if not self._redirected_to_https() and self._preview_ok():
                     self._api("POST", urlsplit(self.path).path, {})
+
+        def _worker_file(self, relative: str) -> None:
+            """Ein trainiertes Netz fuer einen freigegebenen Worker."""
+            if not app.workers.known(self.headers.get("X-Worker-Token", "")[:80]):
+                self._json({"error": "forbidden"}, 403)
+                return
+            base = (app.runtime_folder / "variant_nets").resolve()
+            target = (base / relative).resolve()
+            if not relative or base not in target.parents or not target.is_file() or target.stat().st_size > 400_000_000:
+                self._json({"error": "not found"}, 404)
+                return
+            self._send(200, "application/octet-stream", target.read_bytes())
 
         def _head(self):
             url = urlsplit(self.path)
@@ -1240,6 +1627,14 @@ def make_handler(app: App):
                 self._file(path[8:])
             elif path.startswith("/api/tournament/game/"):
                 self._tournament_game(path[len("/api/tournament/game/"):])
+            elif path.startswith("/profile/avatar/") and path[16:].isdigit():
+                picture = app.profiles.avatar(int(path[16:]))
+                if picture is None:
+                    self._json({"error": "not found"}, 404)
+                else:  # ?v= aendert sich mit dem Bild
+                    self._send(200, picture[0], picture[1], {"Cache-Control": "public, max-age=3600"})
+            elif path == "/worker/net":
+                self._worker_file(parse_qs(url.query).get("path", [""])[0])
             elif path == "/about/photo":
                 photo = app.about.photo()
                 if photo is None:
@@ -1252,6 +1647,14 @@ def make_handler(app: App):
                     self._json({"error": "not found"}, 404)
                 else:
                     self._send(200, SOUND_TYPES[sound.suffix], sound.read_bytes())
+            elif path == "/download/ToMateTo-Helfer.exe":   # das Mithelfen-Programm (liegt bei den Laufzeitdaten)
+                program = app.runtime_folder / "downloads" / "ToMateTo-Helfer.exe"
+                if not program.is_file():
+                    self._json({"error": "not found"}, 404)
+                else:
+                    self._send(200, "application/octet-stream", program.read_bytes(),
+                               {"Content-Disposition": 'attachment; filename="ToMateTo-Helfer.exe"',
+                                "Cache-Control": "public, max-age=600"})
             elif path == "/admin":
                 if self._admin_ok():
                     self._file("admin.html")
@@ -1317,6 +1720,9 @@ def main() -> None:
             "(die Website muss dafuer nicht neu gestartet werden)")
     if not app.admin_configured():
         log("Kein Admin-Passwort - die Admin-Seite bleibt gesperrt (setzen: python3 admin_password.py)")
+    if app.preview is not None:
+        log("Vorschau mit Passwortschutz" if app.preview.configured else
+            "Vorschau OHNE Passwort - alles bleibt gesperrt (setzen: python3 preview_password.py)")
     app.brain.start()
     app.backups.start()
     app.load.start()

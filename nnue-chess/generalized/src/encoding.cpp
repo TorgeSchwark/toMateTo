@@ -333,50 +333,55 @@ void VariantTables::relation_features(int type, int dx, int dy, int relation, fl
     static_assert(kRelDim == 11);
 }
 
+PieceFeature piece_feature(const VariantTables& t, const vmg::Cell& c, int sq, const RoyalSquares& royals) {
+    const int x = t.v.file_of[static_cast<std::size_t>(sq)];
+    // Besitzer-Sicht: fuer Schwarz gespiegelt - unabhaengig davon, wer zieht.
+    auto view_y = [&](int square) {
+        const int rank = t.v.rank_of[static_cast<std::size_t>(square)];
+        return c.color == vmg::WHITE ? rank : t.height - 1 - rank;
+    };
+    const int y = view_y(sq);
+    auto nearest = [&](int color, bool skip_self) -> int16_t {
+        int best = -1, best_distance = 1000, best_index = 0;
+        for (int i = 0; i < royals.count[color]; ++i) {
+            const int king = royals.square[color][i];
+            if (skip_self && king == sq) continue;
+            const int dx = t.v.file_of[static_cast<std::size_t>(king)] - x, dy = view_y(king) - y;
+            const int distance = std::max(std::abs(dx), std::abs(dy)) * 64 + std::abs(dx);
+            if (distance < best_distance) {
+                best_distance = distance;
+                best = king;
+                best_index = t.offset_index(dx, dy);
+            }
+        }
+        return best < 0 ? int16_t(-1) : static_cast<int16_t>(best_index);
+    };
+    PieceFeature f;
+    f.side = c.color;
+    f.type = static_cast<uint8_t>(c.type);
+    f.square = static_cast<uint16_t>(y * t.width + x);
+    f.moved = (c.moved && t.moved_matters(c.type)) ? 1 : 0;
+    f.enemy_king = nearest(1 - c.color, false);
+    f.own_king = nearest(c.color, true);
+    return f;
+}
+
 void extract_features(const VariantTables& t, const vmg::Position& p, std::vector<PieceFeature>& out,
                       float* globals) {
     out.clear();
-    int royals[2][vmg::kMaxRoyalsPerSide * 4];
-    int royal_count[2] = {0, 0};
+    RoyalSquares royals;
     int counts[2] = {0, 0};
     for (int sq = 0; sq < t.squares; ++sq) {
         const vmg::Cell& c = p.cells[static_cast<std::size_t>(sq)];
         if (!c.empty() && t.v.types[static_cast<std::size_t>(c.type)].royal &&
-            royal_count[c.color] < vmg::kMaxRoyalsPerSide * 4)
-            royals[c.color][royal_count[c.color]++] = sq;
+            royals.count[c.color] < vmg::kMaxRoyalsPerSide * 4)
+            royals.square[c.color][royals.count[c.color]++] = sq;
     }
     for (int sq = 0; sq < t.squares; ++sq) {
         const vmg::Cell& c = p.cells[static_cast<std::size_t>(sq)];
         if (c.empty()) continue;
-        const int x = t.v.file_of[static_cast<std::size_t>(sq)];
-        // Besitzer-Sicht: fuer Schwarz gespiegelt - unabhaengig davon, wer zieht.
-        auto view_y = [&](int square) {
-            const int rank = t.v.rank_of[static_cast<std::size_t>(square)];
-            return c.color == vmg::WHITE ? rank : t.height - 1 - rank;
-        };
-        const int y = view_y(sq);
-        auto nearest = [&](int color, bool skip_self) -> int16_t {
-            int best = -1, best_distance = 1000, best_index = 0;
-            for (int i = 0; i < royal_count[color]; ++i) {
-                const int king = royals[color][i];
-                if (skip_self && king == sq) continue;
-                const int dx = t.v.file_of[static_cast<std::size_t>(king)] - x, dy = view_y(king) - y;
-                const int distance = std::max(std::abs(dx), std::abs(dy)) * 64 + std::abs(dx);
-                if (distance < best_distance) {
-                    best_distance = distance;
-                    best = king;
-                    best_index = t.offset_index(dx, dy);
-                }
-            }
-            return best < 0 ? int16_t(-1) : static_cast<int16_t>(best_index);
-        };
-        PieceFeature f;
-        f.side = c.color == p.side ? 0 : 1;
-        f.type = static_cast<uint8_t>(c.type);
-        f.square = static_cast<uint16_t>(y * t.width + x);
-        f.moved = (c.moved && t.moved_matters(c.type)) ? 1 : 0;
-        f.enemy_king = nearest(1 - c.color, false);
-        f.own_king = nearest(c.color, true);
+        PieceFeature f = piece_feature(t, c, sq, royals);
+        f.side = c.color == p.side ? 0 : 1; // Seite am Zug zuerst
         out.push_back(f);
         ++counts[f.side];
     }
@@ -384,8 +389,8 @@ void extract_features(const VariantTables& t, const vmg::Position& p, std::vecto
     globals[1] = t.height / 16.0f;
     globals[2] = counts[0] / 32.0f;
     globals[3] = counts[1] / 32.0f;
-    globals[4] = royal_count[p.side] ? 1.0f : 0.0f;
-    globals[5] = royal_count[vmg::other(p.side)] ? 1.0f : 0.0f;
+    globals[4] = royals.count[p.side] ? 1.0f : 0.0f;
+    globals[5] = royals.count[vmg::other(p.side)] ? 1.0f : 0.0f;
     static_assert(kGlobalDim == 6);
 }
 
@@ -415,6 +420,8 @@ int rules_eval(const VariantTables& t, const vmg::Position& p) {
     static thread_local std::vector<int> reach;
     int mobility[2] = {0, 0}, protect[2] = {0, 0}, wards[2] = {0, 0}, sliders[2] = {0, 0};
     static thread_local std::vector<int> zone;
+    vmg::Zones zones; // einmal fuer alle Figuren
+    if (t.wall_mobility) zones.build(t.v, p);
     for (int sq = 0; sq < t.squares; ++sq) {
         const vmg::Cell& c = p.cells[static_cast<std::size_t>(sq)];
         if (c.empty()) continue;
@@ -433,7 +440,7 @@ int rules_eval(const VariantTables& t, const vmg::Position& p) {
             protect[c.color] += t.value[static_cast<std::size_t>(c.type)];
         if (t.wall_mobility && !type.royal && !type.pawn) {
             reach.clear();
-            vmg::attack_squares(t.v, p, sq, reach, true);
+            vmg::attack_squares(t.v, p, sq, reach, true, zones);
             int free = 0;
             for (int target : reach) {
                 const vmg::Cell& there = p.cells[static_cast<std::size_t>(target)];

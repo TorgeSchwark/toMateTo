@@ -151,6 +151,34 @@ Tunnel. Dann zählt dessen `X-Forwarded-For`, das Anmelde-Cookie wird bei HTTPS
 „Always Use HTTPS“ in Cloudflare schadet zusätzlich nicht. Im Heimnetz bleibt die
 Seite wie vorher unter `http://…:8080` erreichbar.
 
+## Vorschau mit Passwort (Beta neben der echten Seite)
+
+Eine neue Version lässt sich auf dem Pi zeigen, ohne die echte Seite anzufassen: eigener Ordner
+(`~/tomateto-beta`), eigener Dienst `tomateto-beta`, eigener Port 8081 und eine eigene, zunächst leere
+Datenbank. Jede Anfrage braucht erst das Vorschau-Passwort (`preview_gate.py`: Anmeldeseite, danach ein
+signiertes Cookie für 7 Tage; 5 verschiedene falsche Passwörter sperren den Absender 15 Minuten). Ohne
+gesetztes Passwort bleibt alles gesperrt, und Suchmaschinen sind ausgesperrt (`X-Robots-Tag`). Die Vorschau
+läuft nachrangig (`nice 15`, höchstens ein Kern, eine Suche, eine Engine-Partie), trainiert nie und rechnet
+nicht voraus. Ihre Konten und Partien gibt es nur dort.
+
+1. Code übertragen: `bash website/deploy/push_to_pi.sh benutzer@pi tomateto-beta`
+2. Auf dem Pi bauen und eine Engine bereitstellen (siehe Kopfzeilen von `deploy/install_beta.sh`):
+   `python3 deploy_engine.py movegen --quick && python3 deploy_engine.py variants` und die Engine aus der
+   echten Seite kopieren (`cp -a ~/toMateTo/website/runtime/engines ~/toMateTo/website/runtime/active website/runtime/`).
+3. `cd ~/tomateto-beta && bash website/deploy/install_beta.sh` fragt nach dem Passwort, legt
+   `/etc/tomateto-beta.env` an (nur der Hash, Modus 600) und startet den Dienst. Dieselbe Zeile noch einmal
+   ändert das Passwort und schaltet den neuen Code ein (nur die Vorschau startet dabei neu).
+4. Spiele und Turniere vom PC (Dienst vorher stoppen): `python3 deploy/seed_beta.py --export <Laufzeit> > spiele.json`,
+   dazu die Ordner `tournament*` aus der Laufzeit; auf dem Pi `python3 deploy/seed_beta.py spiele.json`.
+5. Von außen: im lokal verwalteten Tunnel (`/etc/cloudflared/config.yml`) vor `http_status:404` die Regel
+   `hostname: beta.<Domain>` → `service: http://127.0.0.1:8081` ergänzen, `cloudflared` neu starten (der Tunnel
+   ist dabei einige Sekunden unterbrochen) und in Cloudflare unter DNS einen CNAME `beta` auf
+   `<Tunnel-ID>.cfargotunnel.com` anlegen (proxied). Eine eigene Adresse statt eines Unterpfads ist
+   Absicht: Cookies und Browserdaten der Vorschau und der echten Seite bleiben getrennt.
+
+Grenze: Der Pi-Kernel hat `cgroup_disable=memory`, `MemoryMax` in der Einheit wirkt dort nicht. Darum steht
+`OOMScoreAdjust=500`: Wird der Speicher knapp, trifft es zuerst die Vorschau.
+
 ## Konten, Mitspieler und Elo
 
 * Zwei Wege hinein: **als Gast** mit nur einem Namen (ohne Passwort), oder mit
@@ -399,6 +427,13 @@ seiner langsameren Rechnung). `deploy_engine.py` prüft beim Installieren, ob
 das Programm ohne Netz spielen kann. Ältere Programme bleiben deshalb beim
 Startnetz.
 
+**Ein Prozess je Partie:** Während einer Partie bleibt ein `vplay --serve` offen und behält seine Merktabelle
+(rund 55 MB). Höchstens so viele Prozesse bleiben offen, wie Engine-Partien gleichzeitig erlaubt sind
+(`TOMATETO_MAX_ENGINE_GAMES`). Eine Sitzung, die 15 Minuten nicht gebraucht wurde (beendete, abgelaufene oder
+liegengelassene Partie), wird beendet: `session_idle_seconds` in `variant_engine.py`, ein Hintergrundfaden sieht
+jede Minute nach. Wird die Partie doch noch gespielt, startet die Sitzung beim nächsten Zug neu (die bisherigen
+Züge werden mitgeschickt, nur die Merktabelle ist weg).
+
 ## Engine-Duelle und Analyse (nur mit Recht)
 
 Auf der Admin-Seite unter **Konten** gibt es je Konto zwei Haken. Ohne Haken
@@ -626,6 +661,8 @@ Start übernommen. Die Datei wird nur gelesen, doppelte Einträge entstehen nich
 | `TOMATETO_REGISTER_LIMIT` | 10 | neue Konten je Absender und Stunde |
 | `TOMATETO_SECURE_COOKIES` | – | `1`: Cookie immer nur über HTTPS |
 | `TOMATETO_TRUST_PROXY` | – | `1`: Angaben eines Tunnels oder Proxys **auf demselben Rechner** gelten |
+| `TOMATETO_PREVIEW` | – | `1`: Vorschau, jede Anfrage braucht erst das Passwort (siehe *Vorschau mit Passwort*) |
+| `TOMATETO_PREVIEW_PASSWORD_HASH` | – | Hash dieses Passworts (`python3 preview_password.py`); ohne ihn bleibt alles gesperrt |
 
 Was auf der Admin-Seite gespeichert wird, hat Vorrang vor diesen Werten.
 
